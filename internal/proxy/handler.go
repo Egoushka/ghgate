@@ -241,6 +241,11 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 		return &result{err: err}
 	}
 	if st, ok := s.floor.Check(label, in.resource, floorN, time.Now()); !ok {
+		if in.cacheable {
+			if e := s.cache.Get(in.key(kind)); e != nil {
+				return staleResult(e, "rate limit floor")
+			}
+		}
 		wait := max(st.Reset-time.Now().Unix(), 1)
 		s.budget.Exhausted(label, in.resource, st.Reset)
 		msg := fmt.Sprintf("ghgate: the %s rate limit has %d calls left (floor %d) and resets at %s (in %ds). Do not sleep or poll for it; batch reads into one GraphQL query.%s",
@@ -277,6 +282,9 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 	t0 := time.Now()
 	resp, err := s.hc.Do(req)
 	if err != nil {
+		if ent != nil {
+			return staleResult(ent, "upstream unreachable")
+		}
 		return &result{err: errors.New("upstream request failed"), calls: 1}
 	}
 	s.floor.Observe(label, resp.Header)
@@ -303,6 +311,13 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 		s.cache.Put(key, &ne, gen)
 		res.status, res.header, res.body, res.outcome = http.StatusOK, h, ent.Body, "revalidated"
 		return res
+	}
+	if in.cacheable && ent != nil && upstreamDown(resp) {
+		// GitHub is failing or rate limiting, not answering about the resource: the last copy beats an error. Reads only.
+		resp.Body.Close()
+		r := staleResult(ent, "upstream "+strconv.Itoa(resp.StatusCode))
+		r.calls = 1
+		return r
 	}
 	if resp.StatusCode >= 400 && in.cacheable && ent != nil {
 		// The resource is gone or hidden: drop the entry.
@@ -335,6 +350,28 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 			Validated: time.Now(), Repo: repoPrefix(in.uri)}, gen)
 	}
 	return res
+}
+
+// upstreamDown reports a response that says GitHub could not answer (5xx, 429, or a 403 that is rate limiting), not one about the resource.
+func upstreamDown(resp *http.Response) bool {
+	switch {
+	case resp.StatusCode >= 500, resp.StatusCode == http.StatusTooManyRequests:
+		return true
+	case resp.StatusCode == http.StatusForbidden:
+		return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0"
+	}
+	return false
+}
+
+// staleResult serves a cached read copy marked stale with its age since the last validation. It is never built for a write.
+func staleResult(e *cache.Entry, why string) *result {
+	h := e.Header.Clone()
+	age := int64(time.Since(e.Validated).Seconds())
+	h.Set("X-Ghgate-Stale", "true")
+	h.Set("X-Ghgate-Stale-Age", strconv.FormatInt(age, 10))
+	h.Set("X-Ghgate-Stale-Reason", why)
+	h.Set("Warning", `110 ghgate "Response is Stale"`)
+	return &result{status: e.Status, header: h, body: e.Body, outcome: "stale"}
 }
 
 // rateLimited reports a 403 that is GitHub's rate limiting, which a second credential must not be spent on.

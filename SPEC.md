@@ -76,7 +76,7 @@ When `read` is omitted, it falls back to `write`; every GraphQL POST then needs 
 - **Storage:** an in-memory LRU, capped by `cache_mb` (default 256). It stores the status, the headers and the body of 200 responses that carry an `ETag` or `Last-Modified`.
 - **A hit** is always revalidated upstream with `If-None-Match` / `If-Modified-Since`. A `304` serves the stored body with status 200. Optional `fresh_for_ms` (default 0) serves a hit without revalidating when the entry was validated less than that long ago.
 - **Coalescing:** concurrent identical GETs share one upstream request (singleflight).
-- **Response header:** `X-Ghgate-Cache: miss|revalidated|fresh|coalesced|bypass`.
+- **Response header:** `X-Ghgate-Cache: miss|revalidated|fresh|coalesced|stale|bypass`. `stale` is a cached read copy served while GitHub answers 5xx, 429, a rate-limited 403 or nothing (or the floor refuses): it carries `X-Ghgate-Stale: true`, `X-Ghgate-Stale-Age` (seconds since validation) and `X-Ghgate-Stale-Reason`. Never for a write.
 
 **Floor.**
 - ghgate tracks `x-ratelimit-remaining` and `-reset` from upstream responses, per credential and per resource (`core`, `graphql`).
