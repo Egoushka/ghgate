@@ -11,6 +11,7 @@ import (
 type State struct {
 	Remaining int   `json:"remaining"`
 	Reset     int64 `json:"reset"`
+	Limit     int   `json:"limit,omitempty"`
 }
 
 type Tracker struct {
@@ -27,6 +28,7 @@ func (t *Tracker) Observe(cred string, h http.Header) {
 	if err1 != nil || err2 != nil {
 		return
 	}
+	limit, _ := strconv.Atoi(h.Get("X-RateLimit-Limit"))
 	res := h.Get("X-RateLimit-Resource")
 	if res == "" {
 		res = "core"
@@ -46,7 +48,7 @@ func (t *Tracker) Observe(cred string, h http.Header) {
 	if ok && old.Reset > reset {
 		return
 	}
-	rm[res] = State{rem, reset}
+	rm[res] = State{rem, reset, limit}
 }
 
 // Check reports whether a call may go upstream. A passed reset time clears the state.
@@ -56,6 +58,11 @@ func (t *Tracker) Check(cred, resource string, floor int, now time.Time) (State,
 	st, ok := t.m[cred][resource]
 	if !ok || now.Unix() >= st.Reset {
 		return st, true
+	}
+	// A floor is sized for the 5,000-call buckets; the search bucket holds 30, so a flat 300 refused every search.
+	// Cap it at a tenth of the bucket the response reported.
+	if st.Limit > 0 && floor > st.Limit/10 {
+		floor = st.Limit / 10
 	}
 	return st, st.Remaining >= floor
 }
