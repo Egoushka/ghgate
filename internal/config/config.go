@@ -29,6 +29,14 @@ type App struct {
 	KeyEnv  string `json:"key_env,omitempty"`
 }
 
+// Events is the bus ingress (POST <url>/publish/<source>); the HMAC secret is read from the env var named by SecretEnv.
+type Events struct {
+	URL       string `json:"url"`
+	Source    string `json:"source"`
+	SecretEnv string `json:"secret_env"`
+	Subject   string `json:"subject,omitempty"`
+}
+
 type Cred struct {
 	PatFile string `json:"pat_file,omitempty"`
 	PatEnv  string `json:"pat_env,omitempty"`
@@ -54,6 +62,8 @@ type Config struct {
 	FreshForMS     int      `json:"fresh_for_ms"`
 	Floor          int      `json:"floor"`
 	WriteFloor     int      `json:"write_floor"`
+	// Events publishes "gh.budget.reset" on the homelab event bus when a bucket ghgate refused calls for has reset.
+	Events *Events `json:"events,omitempty"`
 	// UpstreamAPI and UpstreamWeb override where api.github.com and github.com
 	// are really reached; tests point them at httptest servers.
 	UpstreamAPI string `json:"upstream_api"`

@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"github.com/Egoushka/ghgate/internal/cache"
 	"github.com/Egoushka/ghgate/internal/config"
 	"github.com/Egoushka/ghgate/internal/creds"
+	"github.com/Egoushka/ghgate/internal/budgetevent"
 	"github.com/Egoushka/ghgate/internal/floor"
 )
 
@@ -59,6 +61,7 @@ type Server struct {
 	cache      *cache.Cache
 	flights    cache.Group
 	floor      *floor.Tracker
+	budget     *budgetevent.Notifier // nil when config has no events block
 	read       creds.Source
 	write      creds.Source
 	scopedW    creds.Source // for limited clients; the write source when scoped_write is unset
@@ -120,6 +123,14 @@ func New(cfg *config.Config, opt Options) (*Server, error) {
 		maxEntry: int64(cfg.MaxEntryMB) << 20, fresh: time.Duration(cfg.FreshForMS) * time.Millisecond,
 	}
 	s.tunnelIdle = defaultTunnelIdle
+	if ev := cfg.Events; ev != nil && ev.URL != "" && ev.Source != "" {
+		if secret := strings.TrimSpace(os.Getenv(ev.SecretEnv)); secret != "" {
+			s.budget = &budgetevent.Notifier{URL: ev.URL, Source: ev.Source, Subject: ev.Subject, Secret: []byte(secret),
+				Log: func(msg string, args ...any) { log.Warn(msg, args...) }}
+		} else {
+			log.Warn("events configured but its secret env is empty: budget resets are not published", "env", ev.SecretEnv)
+		}
+	}
 	s.bufSem = make(chan struct{}, cfg.MaxBuffers)
 	s.dialer = &net.Dialer{Timeout: 15 * time.Second, Control: tunnelControl(cfg.Admin, opt.AllowPrivateTunnel)}
 	for _, h := range cfg.InterceptHosts {

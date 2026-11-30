@@ -242,8 +242,9 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 	}
 	if st, ok := s.floor.Check(label, in.resource, floorN, time.Now()); !ok {
 		wait := max(st.Reset-time.Now().Unix(), 1)
-		msg := fmt.Sprintf("ghgate: the %s rate limit has %d calls left (floor %d) and resets at %s (in %ds). Wait for the reset, poll less often, or batch reads into one GraphQL query.",
-			in.resource, st.Remaining, floorN, time.Unix(st.Reset, 0).UTC().Format(time.RFC3339), wait)
+		s.budget.Exhausted(label, in.resource, st.Reset)
+		msg := fmt.Sprintf("ghgate: the %s rate limit has %d calls left (floor %d) and resets at %s (in %ds). Do not sleep or poll for it; batch reads into one GraphQL query.%s",
+			in.resource, st.Remaining, floorN, time.Unix(st.Reset, 0).UTC().Format(time.RFC3339), wait, waitHint)
 		b, _ := jsonBytes(map[string]any{"message": msg, "resource": in.resource, "remaining": st.Remaining, "reset": st.Reset, "retry_after": wait})
 		return &result{status: http.StatusTooManyRequests, refusal: true, outcome: "bypass", body: b,
 			header: http.Header{"Content-Type": {"application/json"}, "Retry-After": {strconv.FormatInt(wait, 10)}}}
@@ -388,6 +389,9 @@ func (s *Server) serve(w http.ResponseWriter, res *result, outcome string, rc *r
 	}
 }
 
+// waitHint tells an agent what to do instead of sleeping until the bucket resets.
+const waitHint = " If you are a wheelhouse session: run `wh s wait-on $WHEELHOUSE_SESSION --on gh:budget` and end your turn (it wakes you at the reset); do not sleep or poll."
+
 func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t target, rc *rec, body []byte, gql bool, resource string) {
 	if !cl.canWrite {
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: this client token cannot write")
@@ -402,8 +406,9 @@ func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t tar
 	}
 	if st, ok := s.floor.Check(label, resource, s.cfg.WriteFloor, time.Now()); !ok {
 		wait := max(st.Reset-time.Now().Unix(), 1)
+		s.budget.Exhausted(label, resource, st.Reset)
 		w.Header().Set("Retry-After", strconv.FormatInt(wait, 10))
-		s.refuse(w, rc, http.StatusTooManyRequests, fmt.Sprintf("ghgate: the %s rate limit has %d calls left (write floor %d); it resets in %ds.", resource, st.Remaining, s.cfg.WriteFloor, wait))
+		s.refuse(w, rc, http.StatusTooManyRequests, fmt.Sprintf("ghgate: the %s rate limit has %d calls left (write floor %d); it resets in %ds.%s", resource, st.Remaining, s.cfg.WriteFloor, wait, waitHint))
 		rc.outcome = "bypass"
 		return
 	}
