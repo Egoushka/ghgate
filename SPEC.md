@@ -82,6 +82,7 @@ When `read` is omitted, it falls back to `write`; every GraphQL POST then needs 
 - ghgate tracks `x-ratelimit-remaining` and `-reset` from upstream responses, per credential and per resource (`core`, `graphql`).
 - Below `floor` (default 300), reads on that credential get `429` with `Retry-After` and a JSON message an agent can act on: when the bucket resets, how many calls are left, how to spend less. Nothing is sent upstream.
 - Writes still pass until `write_floor` (default 50).
+- Optional `events` config block (`url`, `source`, `secret_env`, `subject`, default `gh.budget.reset`): when a floor refusal happens, ghgate posts a signed event to the events ingress once the bucket resets, so a waiting session wakes instead of sleeping. A failed post is logged only.
 
 **Stats.** `/stats` returns JSON:
 - per client: requests, cache outcomes, upstream calls, refusals;
