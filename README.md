@@ -91,7 +91,7 @@ no LFS batch, no archive or raw downloads, no web pages. Give such a client `can
   `run watch` through. ghgate works one layer down, at the HTTP proxy, so any client is covered.
 - Prow's [ghproxy](https://docs.prow.k8s.io/docs/ghproxy/) is an ETag reverse proxy and needs clients that can change
   their API base URL. ghgate is a standard forward proxy.
-- ghgate also revalidates every cache hit (nothing is stale), splits read and write credentials, never hands the real
+- ghgate also revalidates every cache hit (a copy is served stale only when GitHub cannot answer, marked with its age), splits read and write credentials, never hands the real
   credentials to agents, and counts calls per agent.
 
 ## Behaviour in short
