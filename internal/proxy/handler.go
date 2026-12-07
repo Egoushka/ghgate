@@ -132,6 +132,11 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 			return
 		}
 	}
+	if destructiveRepoCall(r, body) {
+		s.refuse(w, rc, http.StatusForbidden, "ghgate: deleting or transferring a repository is never routed, for any client or credential (kiwi exclusion)")
+		rc.outcome = "bypass"
+		return
+	}
 	resource := s.resourceFor(r.URL.Path, gql)
 	kind := route.Classify(r.Method, r.URL.Path, body)
 	owner := s.ownerFor(r.URL.Path)
@@ -647,4 +652,26 @@ func repoPrefix(uri string) string {
 		return strings.ToLower("/repos/" + seg[1] + "/" + seg[2])
 	}
 	return ""
+}
+
+// destructiveRepoCall reports a repository delete or transfer: DELETE /repos/{o}/{r}, POST /repos/{o}/{r}/transfer
+// and the GraphQL deleteRepository / transferRepository mutations. It is
+// refused for every client and credential: the App permission `administration` bundles these with runner and
+// settings access, so GitHub cannot exclude them (docs/decisions/2026-12-07-kiwi-one-github-app.md in homelab).
+func destructiveRepoCall(r *http.Request, gqlBody []byte) bool {
+	if len(gqlBody) > 0 {
+		b := strings.ToLower(string(gqlBody))
+		if strings.Contains(b, "deleterepository") || strings.Contains(b, "transferrepository") {
+			return true
+		}
+	}
+	method := strings.ToUpper(r.Method) // override headers are stripped before upstream, so they cannot change it
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) < 3 || !strings.EqualFold(parts[0], "repos") {
+		return false
+	}
+	if len(parts) == 3 && method == http.MethodDelete {
+		return true
+	}
+	return len(parts) == 4 && strings.EqualFold(parts[3], "transfer") && method != http.MethodGet && method != http.MethodHead
 }
