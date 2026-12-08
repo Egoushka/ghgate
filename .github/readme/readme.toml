@@ -1,0 +1,23 @@
+# README system (Egoushka/ci readme-kit): the banner, the promise line and the demo are drawn from this file.
+name = "ghgate"
+promise = "Run gh, git and github-mcp for your AI agents through one proxy that caches and revalidates GitHub reads and keeps the real tokens away from the agents."
+kind = "tool"
+tags = ["Go", "forward proxy", "GitHub", "AI agents"]
+specimen = [
+  "$ gh api repos/cli/cli --include",
+  "HTTP/1.1 200 OK",
+  "X-Ghgate-Cache: miss",
+  "$ gh api repos/cli/cli --include",
+  "X-Ghgate-Cache: revalidated",
+  "$ gh api -X PUT user/starred/Egoushka/ghgate",
+  "gh: ghgate: this client token cannot write (HTTP 403)",
+]
+
+[demo]
+title = "gh through ghgate: miss, revalidated, refused"
+transcript = "docs/demo.md"
+show = "9-16"
+cols = 74
+
+[quickstart]
+image = "golang:1"
