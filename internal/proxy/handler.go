@@ -97,6 +97,7 @@ type apiReq struct {
 	owner, resource   string
 	cl                *client
 	cacheable         bool
+	user              bool // only a user credential can answer it: use write, never the App
 	bodyHash          string
 }
 
@@ -140,7 +141,8 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 	resource := s.resourceFor(r.URL.Path, gql)
 	kind := route.Classify(r.Method, r.URL.Path, body)
 	owner := s.ownerFor(r.URL.Path)
-	viaWrite := s.readViaWrite(owner)
+	user := cl.canWrite && s.userCredential() && userOnly(r.URL.Path, body)
+	viaWrite := s.readViaWrite(owner) || user
 	if gql && s.sameCred && !cl.canWrite {
 		// The write credential does the read too, so a GraphQL document the
 		// parser calls a query still runs with it.
@@ -156,11 +158,11 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		return
 	}
 	if kind == route.Write {
-		s.handleWrite(w, r, cl, t, rc, body, gql, resource)
+		s.handleWrite(w, r, cl, t, rc, body, gql, resource, user)
 		return
 	}
 	in := &apiReq{method: r.Method, base: t.base, uri: r.URL.RequestURI(), hdr: apiHeaders(r.Header), body: body,
-		cl: cl, owner: owner, resource: resource, cacheable: r.Method == http.MethodGet}
+		cl: cl, owner: owner, resource: resource, cacheable: r.Method == http.MethodGet, user: user}
 	if gql {
 		sum := sha256.Sum256(body)
 		in.bodyHash = hex.EncodeToString(sum[:])
@@ -210,7 +212,14 @@ func (s *Server) fetchRead(ctx context.Context, in *apiReq, retry bool, first st
 	res := s.upstream(ctx, in, first, s.cfg.Floor)
 	if retry && res.err == nil && !res.refusal && (res.status == http.StatusNotFound || res.status == http.StatusForbidden) && !rateLimited(res) {
 		// The retry still draws on the shared bucket, so it keeps the read floor.
-		res2 := s.upstream(ctx, in, hWrite, s.cfg.Floor)
+		// A client with app_write would get the same App again; the retry exists to reach what the App cannot, so it uses write.
+		retryIn := in
+		if in.cl.appWrite && s.userCredential() {
+			c := *in
+			c.user = true
+			retryIn = &c
+		}
+		res2 := s.upstream(ctx, retryIn, hWrite, s.cfg.Floor)
 		if res2.err == nil && !res2.refusal {
 			if res.rest != nil {
 				res.rest.Close()
@@ -236,7 +245,11 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 	}
 	tok, label, err := src.Token(ctx, in.owner)
 	if kind == hWrite {
-		tok, label, err = s.writeToken(ctx, in.cl, in.owner)
+		if in.user {
+			tok, label, err = s.write.Token(ctx, in.owner)
+		} else {
+			tok, label, err = s.writeToken(ctx, in.cl, in.owner)
+		}
 	}
 	if errors.Is(err, creds.ErrNoInstallation) && kind == hRead {
 		return &result{status: http.StatusNotFound, header: http.Header{"Content-Type": {"application/json"}},
@@ -434,14 +447,20 @@ func (s *Server) serve(w http.ResponseWriter, res *result, outcome string, rc *r
 // waitHint tells an agent what to do instead of sleeping until the bucket resets.
 const waitHint = " If you are a wheelhouse session: run `wh s wait-on $WHEELHOUSE_SESSION --on gh:budget` and end your turn (it wakes you at the reset); do not sleep or poll."
 
-func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t target, rc *rec, body []byte, gql bool, resource string) {
+func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t target, rc *rec, body []byte, gql bool, resource string, user bool) {
 	if !cl.canWrite {
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: this client token cannot write")
 		rc.outcome = "bypass"
 		return
 	}
 	ctx := r.Context()
-	tok, label, err := s.writeToken(ctx, cl, s.ownerFor(r.URL.Path))
+	var tok, label string
+	var err error
+	if user {
+		tok, label, err = s.write.Token(ctx, s.ownerFor(r.URL.Path))
+	} else {
+		tok, label, err = s.writeToken(ctx, cl, s.ownerFor(r.URL.Path))
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"message": "ghgate: write credential unavailable"})
 		return
@@ -623,6 +642,12 @@ func (s *Server) ownerFor(path string) string {
 		return o
 	}
 	return s.cfg.DefaultOwner
+}
+
+// userCredential reports whether the write credential is separate from the App that serves the rest, so a
+// user-only request has something to go to. Without it the request goes the normal way and GitHub answers 403.
+func (s *Server) userCredential() bool {
+	return s.cfg.Read.App != nil && credID(s.cfg.Write) != credID(s.cfg.Read)
 }
 
 // readViaWrite: with an App read credential, a request that names no owner has no installation to use,

@@ -28,6 +28,8 @@ Add `repos` and `perms` to a client:
 
 If you want a separate App only for scoped clients, set `scoped_write` (it must be an App). Clients without `repos` or `perms` keep using `write`, which can stay a PAT.
 
+`app_write: true` on an unlimited client sends its writes (and, with `default_owner`, its GraphQL and other ownerless calls) through the App too, so a busy agent draws on the App's own rate limit and not on the PAT's. It needs `scoped_write` and `default_owner`. The calls an installation token cannot make (`/user`, `/user/...`, `/notifications`, GraphQL `viewer`) and the 404/403 retry still use `write`, so keep a PAT there.
+
 ## Fetch a token for a job that cannot use a proxy
 
 A `git pull` job, for example, can ask ghgate for a one-hour token:

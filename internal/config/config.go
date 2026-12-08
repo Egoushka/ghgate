@@ -21,6 +21,10 @@ type Client struct {
 	// Perms narrows the installation tokens minted for this client's writes and for /v1/token
 	// (GitHub permission name -> read|write|admin). Only an App write credential can honour it.
 	Perms map[string]string `json:"perms,omitempty"`
+	// AppWrite sends this client's writes through scoped_write (the App) although it has no repos or perms, so an
+	// unlimited client can draw on the App's own rate limit. Requests only a user can make (/user, /notifications,
+	// GraphQL viewer) still use the write credential. Needs scoped_write and default_owner.
+	AppWrite bool `json:"app_write,omitempty"`
 }
 
 type App struct {
@@ -54,14 +58,14 @@ type Config struct {
 	Write          *Cred    `json:"write"`
 	// ScopedWrite is the App credential for clients that carry repos or perms; the rest use Write (a PAT may stay
 	// there for clients that need user-scoped endpoints). Omitted: those clients use Write too.
-	ScopedWrite *Cred `json:"scoped_write"`
-	CacheMB        int      `json:"cache_mb"`
-	MaxEntryMB     int      `json:"max_entry_mb"`
-	MaxBuffers     int      `json:"max_inflight_buffers"`
-	DefaultOwner   string   `json:"default_owner"`
-	FreshForMS     int      `json:"fresh_for_ms"`
-	Floor          int      `json:"floor"`
-	WriteFloor     int      `json:"write_floor"`
+	ScopedWrite  *Cred  `json:"scoped_write"`
+	CacheMB      int    `json:"cache_mb"`
+	MaxEntryMB   int    `json:"max_entry_mb"`
+	MaxBuffers   int    `json:"max_inflight_buffers"`
+	DefaultOwner string `json:"default_owner"`
+	FreshForMS   int    `json:"fresh_for_ms"`
+	Floor        int    `json:"floor"`
+	WriteFloor   int    `json:"write_floor"`
 	// Events publishes "gh.budget.reset" on the homelab event bus when a bucket ghgate refused calls for has reset.
 	Events *Events `json:"events,omitempty"`
 	// UpstreamAPI and UpstreamWeb override where api.github.com and github.com
@@ -166,6 +170,9 @@ func (c *Config) Normalize() error {
 			if !permName.MatchString(k) || (v != "read" && v != "write" && v != "admin") {
 				return fmt.Errorf("config: client %q: permission %q:%q must be a GitHub permission name with read, write or admin", cl.Name, k, v)
 			}
+		}
+		if cl.AppWrite && (c.ScopedWrite == nil || c.DefaultOwner == "") {
+			return fmt.Errorf("config: client %q has app_write, which needs scoped_write and default_owner", cl.Name)
 		}
 		if len(cl.Perms) > 0 && scoped.App == nil {
 			return fmt.Errorf("config: client %q has perms, which only an App write credential can honour", cl.Name)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -104,7 +105,8 @@ func (s *Server) inScope(cl *client, api bool, r *http.Request) bool {
 }
 
 // writeToken is the write credential's token for cl: narrowed to the client's repositories and permissions when
-// the credential is an App, the plain token otherwise.
+// the credential is an App, the plain token otherwise. A client with app_write and no scope gets the scoped_write
+// App's plain installation token.
 func (s *Server) writeToken(ctx context.Context, cl *client, owner string) (tok, label string, err error) {
 	if cl != nil && cl.scope != nil {
 		if ss, ok := s.scopedW.(creds.ScopedSource); ok {
@@ -113,7 +115,28 @@ func (s *Server) writeToken(ctx context.Context, cl *client, owner string) (tok,
 		}
 		return s.scopedW.Token(ctx, owner)
 	}
+	if cl != nil && cl.appWrite {
+		return s.scopedW.Token(ctx, owner)
+	}
 	return s.write.Token(ctx, owner)
+}
+
+// userKeyword finds a GraphQL viewer selection ("viewer {", "me: viewer{"), not fields such as viewerCanUpdate.
+var userKeyword = regexp.MustCompile(`(^|[^A-Za-z0-9_])viewer\s*[{(]`)
+
+// userOnly reports whether a request can only be answered for a user: an installation token gets 403 on
+// /user, /user/..., /notifications and on GraphQL viewer (ghgate#2). gql is the request body of POST /graphql.
+func userOnly(path string, gqlBody []byte) bool {
+	switch {
+	case path == "/user" || path == "/notifications" || strings.HasPrefix(path, "/user/") || strings.HasPrefix(path, "/notifications/"):
+		return true
+	case len(gqlBody) > 0:
+		var q struct {
+			Query string `json:"query"`
+		}
+		return json.Unmarshal(gqlBody, &q) == nil && userKeyword.MatchString(q.Query)
+	}
+	return false
 }
 
 type vendReq struct {

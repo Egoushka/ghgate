@@ -52,6 +52,7 @@ At least one of `read` and `write` is required, and at least one client. Zero or
 | `name` | required, shown in logs and `/stats` |
 | `token_sha256` | required, 64 hex characters from `ghgate hash-token` |
 | `can_write` | may send writes |
+| `app_write` | writes use `scoped_write` (the App) though the client has no `repos` or `perms`; needs `scoped_write` and `default_owner` |
 | `repos` | optional allowlist, `owner/name` or `owner/*` |
 | `perms` | optional permission ceiling, name to `read`, `write` or `admin` |
 
