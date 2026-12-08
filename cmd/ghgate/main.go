@@ -13,12 +13,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Egoushka/ghgate/internal/ca"
 	"github.com/Egoushka/ghgate/internal/config"
+	"github.com/Egoushka/ghgate/internal/doctor"
 	"github.com/Egoushka/ghgate/internal/proxy"
 )
 
@@ -27,7 +29,10 @@ const usage = `usage:
   ghgate ca --config ghgate.json      print the CA certificate (PEM), creating it if needed
   ghgate healthcheck --config ghgate.json
                                       GET the admin /healthz; exit 0 on 200, else 1 (for a container with no shell)
-  ghgate hash-token                   read a token on stdin, print its SHA-256`
+  ghgate hash-token                   read a token on stdin, print its SHA-256
+  ghgate doctor [--config ghgate.json]
+                                      print a redacted, paste-able report for a bug report; exit 1 if a check fails
+  ghgate version                      print the version`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -44,6 +49,10 @@ func main() {
 		err = printCA(os.Args[2:])
 	case "healthcheck":
 		err = healthcheck(os.Args[2:])
+	case "doctor":
+		os.Exit(runDoctor(os.Args[2:]))
+	case "version", "--version":
+		fmt.Println("ghgate", buildVersion())
 	case "hash-token":
 		err = hashToken(os.Stdin, os.Stdout)
 	default:
@@ -54,6 +63,49 @@ func main() {
 		fmt.Fprintln(os.Stderr, "ghgate:", err)
 		os.Exit(1)
 	}
+}
+
+// version is set at release time with -ldflags "-X main.version=<tag>"; a source build reads the build info.
+var version string
+
+func buildVersion() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		return bi.Main.Version
+	}
+	return "dev"
+}
+
+func buildCommit() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == "vcs.revision" {
+				return s.Value
+			}
+		}
+	}
+	return ""
+}
+
+func runDoctor(args []string) int {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	path := fs.String("config", "ghgate.json", "config file")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	home, _ := os.UserHomeDir()
+	return doctor.Run(doctor.Options{
+		Out: os.Stdout, ConfigPath: *path, Version: buildVersion(), Commit: buildCommit(), Home: home,
+		Health: func(admin string) error {
+			u, err := healthURL(admin)
+			if err != nil {
+				return err
+			}
+			return checkHealth(u)
+		},
+	})
 }
 
 func loadConfig(args []string, name string) (*config.Config, error) {

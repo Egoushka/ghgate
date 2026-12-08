@@ -93,11 +93,14 @@ It prints `healthz returned N` or a connection error and exits 1. Check that `se
 
 ## Report a problem
 
-Open an issue at [github.com/Egoushka/ghgate/issues/new/choose](https://github.com/Egoushka/ghgate/issues/new/choose). The repository has no issue templates, so write a plain issue and include:
+Run `ghgate doctor --config ghgate.json` first. It prints one markdown report: version, platform, which settings are set (never their values), and checks of the config, the credentials, `state_dir` and the listen addresses. The whole report passes through a redactor, and it opens no connection except to this machine's own listeners. It exits 1 if a check fails.
 
-- the ghgate version (the git tag or image tag you built or pulled) and your OS;
+Then open an issue at [github.com/Egoushka/ghgate/issues/new/choose](https://github.com/Egoushka/ghgate/issues/new/choose). The repository has no issue templates, so write a plain issue and include:
+
+- the `ghgate doctor` report;
+- the ghgate version (`ghgate version`) and your OS;
 - the exact command or request that failed, with the client token removed;
 - the output, including ghgate's stderr lines around the time of the failure (logs hold no tokens, query strings or bodies);
-- your config with every secret and hash removed.
+- your config with every secret and hash removed, if you did not paste the doctor report.
 
 Never paste a token, a private key or a `ca.key`.

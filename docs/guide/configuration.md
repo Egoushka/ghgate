@@ -15,6 +15,8 @@ ghgate reads one JSON file, `ghgate.json` by default. The loader rejects unknown
 | `ghgate ca --config FILE` | print the CA certificates (PEM), creating them |
 | `ghgate healthcheck --config FILE` | exit 0 if admin `/healthz` answers 200, else 1 |
 | `ghgate hash-token` | read a token on stdin, print its SHA-256 |
+| `ghgate doctor [--config FILE]` | print a redacted report for a bug report; exit 1 if a check fails |
+| `ghgate version` | print the version |
 | `ghgate app-register --key-out FILE` | create a write GitHub App; see [Broker mode](broker-mode.md) |
 
 `--config` defaults to `ghgate.json`. `app-register` also takes `--listen` (default `127.0.0.1:8900`), `--url` and `--name` (default `ghgate-writer`). `serve` stops on SIGINT or SIGTERM and gives open requests 5 seconds. `healthcheck` dials loopback when the admin address is a wildcard.

@@ -23,6 +23,12 @@ cd ghgate
 go build -o ghgate ./cmd/ghgate
 ```
 
+### Release archive
+
+The README gives an install script that downloads the archive for your OS and CPU from the latest release, checks its SHA-256 and puts `ghgate` in `~/.local/bin` (`INSTALL_DIR` and `VERSION` change that). It is not verified here: when this page was written the repository had no GitHub release and the script was not in the repository. Check the [README](../../README.md#install) first, and build from source if the download fails.
+
+Check any install with `ghgate version`.
+
 ### Container image
 
 The release workflow ([release-image.yml](../../.github/workflows/release-image.yml)) publishes `ghcr.io/egoushka/ghgate:<version>` for `linux/amd64` when a `v*` tag is pushed. The image is a static binary on distroless, runs as uid 65532 and has no shell. Whether a given tag is published, and whether the package is public, is not verified here; build from source if a pull fails. See [Run in a container](configuration.md#run-in-a-container).

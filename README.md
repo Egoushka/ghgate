@@ -8,6 +8,25 @@ Status: v0. See [SPEC.md](SPEC.md) and [THREAT-MODEL.md](THREAT-MODEL.md).
 
 Docs: https://hrabovskyi.online/projects/ghgate/docs/
 
+## Install
+
+```sh
+curl -fsSL https://github.com/Egoushka/ghgate/releases/latest/download/install.sh | sh
+```
+
+The script picks the archive for your OS and CPU from the latest release, checks its SHA-256 and puts `ghgate` in
+`~/.local/bin` (`INSTALL_DIR` and `VERSION` change that). Check it with `ghgate version`.
+
+First run, with a config built from `ghgate.example.json` (see Quick start below):
+
+```sh
+ghgate serve --config ghgate.json &
+ghgate healthcheck --config ghgate.json && echo healthy
+```
+
+Something wrong? `ghgate doctor --config ghgate.json` prints one redacted, paste-able report (version, platform, which settings
+are set, and checks); it sends nothing anywhere. Paste it into a bug report.
+
 ## Quick start
 
 ```sh
