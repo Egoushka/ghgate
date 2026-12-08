@@ -16,6 +16,7 @@ jobs:
     uses: Egoushka/ci/.github/workflows/release-binary-go.yml@v1
     secrets: inherit
     with:
+      tag: ${{ inputs.tag }}
       binary: "ghgate"
       package: "./cmd/ghgate"
       version-var: "main.version"
