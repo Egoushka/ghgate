@@ -224,3 +224,87 @@ func TestAC17_ScopedWriteAppServesLimitedClientsAndPATTheRest(t *testing.T) {
 		t.Fatalf("auths %v", auths)
 	}
 }
+
+// appWriteHarness: reads and app_write clients draw on the App (installation of acme); the PAT is only the write credential.
+func appWriteHarness(t *testing.T) *harness {
+	t.Helper()
+	key, _ := rsa.GenerateKey(rand.Reader, 2048)
+	keyFile := filepath.Join(t.TempDir(), "app.pem")
+	os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), 0o600)
+	h := newHarness(t, func(c *config.Config) {
+		app := func() *config.Cred { return &config.Cred{App: &config.App{ID: 77, KeyFile: keyFile}} }
+		c.Read, c.ScopedWrite, c.DefaultOwner = app(), app(), "acme"
+		c.Clients[1].AppWrite = true
+	})
+	h.api.fn = func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/app/installations":
+			io.WriteString(w, `[{"id":11,"account":{"login":"acme"}}]`)
+		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
+			fmt.Fprintf(w, `{"token":"inst-app","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
+		case r.URL.Path == "/repos/acme/hidden" && r.Header.Get("Authorization") == "Bearer inst-app":
+			w.WriteHeader(404)
+		default:
+			io.WriteString(w, `{}`)
+		}
+	}
+	return h
+}
+
+func TestAppWriteClientUsesAppExceptForUserOnlyCalls(t *testing.T) {
+	h := appWriteHarness(t)
+	gql := func(q string) string { b, _ := json.Marshal(map[string]string{"query": q}); return string(b) }
+	for _, c := range []struct{ name, method, url, body, want string }{
+		{"rest read", "GET", "https://api.github.com/repos/acme/site/pulls", "", "Bearer inst-app"},
+		{"rest write", "POST", "https://api.github.com/repos/acme/site/issues", `{"title":"x"}`, "Bearer inst-app"},
+		{"ownerless rate_limit", "GET", "https://api.github.com/rate_limit", "", "Bearer inst-app"},
+		{"graphql query", "POST", "https://api.github.com/graphql", gql("query { repository(owner:\"acme\", name:\"site\") { pullRequests(first:1) { nodes { number viewerCanUpdate } } } }"), "Bearer inst-app"},
+		{"graphql mutation", "POST", "https://api.github.com/graphql", gql("mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }"), "Bearer inst-app"},
+		{"graphql viewer", "POST", "https://api.github.com/graphql", gql("query {\n  viewer {\n login } }"), "Bearer " + patWrite},
+		{"graphql aliased viewer", "POST", "https://api.github.com/graphql", gql("query { me: viewer{ login } }"), "Bearer " + patWrite},
+		{"user", "GET", "https://api.github.com/user", "", "Bearer " + patWrite},
+		{"user write", "PUT", "https://api.github.com/user/starred/acme/site", "", "Bearer " + patWrite},
+		{"notifications", "GET", "https://api.github.com/notifications?all=true", "", "Bearer " + patWrite},
+	} {
+		before := len(h.api.all())
+		resp, _ := h.do(h.client(), clientWrite, c.method, c.url, c.body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s: status %d", c.name, resp.StatusCode)
+		}
+		got := h.api.all()[before:]
+		if len(got) == 0 || got[len(got)-1].Auth != c.want {
+			t.Errorf("%s: upstream saw %+v, want %s", c.name, got, c.want)
+		}
+	}
+	// a 404 from the App is retried with the PAT, which may see what the installation cannot
+	resp, _ := h.do(h.client(), clientWrite, "GET", "https://api.github.com/repos/acme/hidden", "")
+	last := h.api.all()
+	if resp.StatusCode != 200 || last[len(last)-1].Auth != "Bearer "+patWrite {
+		t.Errorf("404 retry: status %d, last auth %s", resp.StatusCode, last[len(last)-1].Auth)
+	}
+	// a client that cannot write never gets the PAT, even for /user: GitHub's own 403 reaches it
+	h.do(h.clientAs(clientRead), clientRead, "GET", "https://api.github.com/user", "")
+	last = h.api.all()
+	if last[len(last)-1].Auth != "Bearer inst-app" {
+		t.Errorf("read-only client /user used %s", last[len(last)-1].Auth)
+	}
+}
+
+func TestAppWriteNeedsScopedWriteAndDefaultOwner(t *testing.T) {
+	mk := func() *config.Config {
+		return &config.Config{Read: &config.Cred{PatEnv: "X"}, Clients: []config.Client{{Name: "a", TokenSHA256: sha("t"), AppWrite: true}}}
+	}
+	c := mk()
+	if err := c.Normalize(); err == nil || !strings.Contains(err.Error(), "app_write") {
+		t.Errorf("no scoped_write: %v", err)
+	}
+	c = mk()
+	c.ScopedWrite = &config.Cred{App: &config.App{ID: 1, KeyEnv: "K"}}
+	if err := c.Normalize(); err == nil {
+		t.Error("no default_owner: want an error")
+	}
+	c.DefaultOwner = "acme"
+	if err := c.Normalize(); err != nil {
+		t.Errorf("complete: %v", err)
+	}
+}

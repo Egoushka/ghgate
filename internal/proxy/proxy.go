@@ -17,20 +17,20 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strconv"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/Egoushka/ghgate/internal/budgetevent"
 	"github.com/Egoushka/ghgate/internal/ca"
 	"github.com/Egoushka/ghgate/internal/cache"
 	"github.com/Egoushka/ghgate/internal/config"
 	"github.com/Egoushka/ghgate/internal/creds"
-	"github.com/Egoushka/ghgate/internal/budgetevent"
 	"github.com/Egoushka/ghgate/internal/floor"
 )
 
@@ -53,6 +53,7 @@ type client struct {
 	hash     [32]byte
 	canWrite bool
 	scope    *scope
+	appWrite bool // writes use scoped_write though the client has no scope
 }
 
 type Server struct {
@@ -175,7 +176,7 @@ func New(cfg *config.Config, opt Options) (*Server, error) {
 	}
 	for _, c := range cfg.Clients {
 		b, _ := hex.DecodeString(c.TokenSHA256)
-		cl := client{name: c.Name, canWrite: c.CanWrite, scope: newScope(c)}
+		cl := client{name: c.Name, canWrite: c.CanWrite, scope: newScope(c), appWrite: c.AppWrite}
 		copy(cl.hash[:], b)
 		s.clients = append(s.clients, cl)
 	}
