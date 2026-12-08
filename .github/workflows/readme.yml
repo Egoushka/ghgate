@@ -1,7 +1,7 @@
 name: readme
 on:
   pull_request:
-    paths: [README.md, ".github/readme.toml", ".github/readme/**", ".github/workflows/readme.yml"]
+    paths: [README.md, ".github/readme/**", ".github/workflows/readme.yml"]
   push:
     branches: [main]
   schedule:
