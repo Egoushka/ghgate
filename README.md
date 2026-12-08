@@ -15,12 +15,12 @@ Run gh, git and github-mcp for your AI agents through one proxy that caches and 
 Agents that share one GitHub account burn its rate limit on the same reads, and each of them holds a token that can do
 anything the account can. ghgate sits between them and GitHub as an ordinary forward proxy: an agent gets its own
 client token, ghgate swaps in the real credential on the way out, answers repeated reads from a cache it first
-re-checks with GitHub, and refuses what that client may not do. `gh`, `git` and github-mcp need no change beyond
-two environment variables.
+re-checks with GitHub, and refuses what that client may not do. `gh`, `git` and github-mcp need no change beyond a proxy
+setting and a CA bundle to trust.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/demo-dark.svg">
-  <img alt="Terminal recording: gh through ghgate: a miss, a revalidated hit, a refused write (docs/demo.md)" src=".github/readme/demo-light.svg">
+  <img alt="Terminal recording: gh through ghgate: miss, revalidated, refused" src=".github/readme/demo-light.svg">
 </picture>
 
 <sub>One real run, quoted from <a href="docs/demo.md">docs/demo.md</a>: the first read reaches GitHub, the second is served after an ETag check, and a client token without write access is refused.</sub>

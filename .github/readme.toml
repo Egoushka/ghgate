@@ -14,10 +14,10 @@ specimen = [
 ]
 
 [demo]
-title = "gh through ghgate: a miss, a revalidated hit, a refused write (docs/demo.md)"
+title = "gh through ghgate: miss, revalidated, refused"
 transcript = "docs/demo.md"
 show = "9-16"
-cols = 84
+cols = 74
 
 [quickstart]
 image = "golang:1"
