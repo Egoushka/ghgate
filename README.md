@@ -6,6 +6,8 @@ real tokens away from the agents. Unmodified `gh`, `git` and github-mcp work thr
 
 Status: v0. See [SPEC.md](SPEC.md) and [THREAT-MODEL.md](THREAT-MODEL.md).
 
+Docs: https://hrabovskyi.online/projects/ghgate/docs/
+
 ## Install
 
 ```sh
