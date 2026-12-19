@@ -37,56 +37,48 @@ ghgate turns as many reads as it can into the first two. Agents keep using unmod
 
 ## Quickstart
 
-You need Go 1.27 or newer (go.mod) and `git`.
+You need Go 1.27 or newer (the `go` line in [go.mod](go.mod)) and `git`. This builds ghgate, starts it with one
+read-only client and a placeholder credential, and checks that it is up; it makes no request to GitHub and needs no
+account.
 
 ```sh
 git clone --depth 1 https://github.com/Egoushka/ghgate && cd ghgate
 go build -o ghgate ./cmd/ghgate
-```
-
-Create a client token and hash it:
-
-```sh
 TOKEN=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
-printf %s "$TOKEN" | ./ghgate hash-token
-```
-
-Write a minimal config (replace `<hash>` with the output above):
-
-```sh
 cat > ghgate.json <<JSON
 {
   "listen": "127.0.0.1:8899",
   "admin": "127.0.0.1:8898",
   "state_dir": "state",
-  "clients": [{"name": "agent", "token_sha256": "<hash>", "can_write": false}],
+  "clients": [{"name": "agent", "token_sha256": "$(printf %s "$TOKEN" | ./ghgate hash-token)", "can_write": false}],
   "read": {"pat_env": "GHGATE_PAT"}
 }
 JSON
-```
-
-Start ghgate with a placeholder credential (no GitHub requests yet):
-
-```sh
 export GHGATE_PAT=placeholder-not-a-real-token
 ./ghgate serve --config ghgate.json > serve.log 2>&1 &
 until ./ghgate healthcheck --config ghgate.json 2>/dev/null; do sleep 0.2; done
 ./ghgate ca --config ghgate.json > ca.pem
-cat /etc/ssl/certs/ca-certificates.crt ca.pem > bundle.pem
 curl -s http://127.0.0.1:8898/stats
 kill %1
 ```
 
-The last command prints empty statistics: `{"cache":{},"clients":{},"credentials":{}}`.
+The last call prints the empty statistics (`{"cache":{...},"clients":{},"credentials":{}}`): nothing has been asked of it yet.
 
-To make a real request, set `GHGATE_PAT` to a real GitHub token, restart ghgate, then:
+### Send a first request through it
 
-```sh
+This part needs a GitHub token (a personal access token, or a GitHub App) and the `gh` CLI, so it is not part of the
+checked quickstart. Put the token in `GHGATE_PAT` before `ghgate serve`, then point `gh` at the proxy with the client
+token from above:
+
+```text
+cat /etc/ssl/certs/ca-certificates.crt ca.pem > bundle.pem
 export HTTPS_PROXY="http://x:$TOKEN@127.0.0.1:8899" SSL_CERT_FILE=bundle.pem GH_TOKEN="$TOKEN"
 gh api repos/cli/cli --include | grep -iE '^HTTP|^x-ghgate-cache'    # X-Ghgate-Cache: miss
 gh api repos/cli/cli --include | grep -iE '^HTTP|^x-ghgate-cache'    # X-Ghgate-Cache: revalidated
 ```
 
+`/etc/ssl/certs/ca-certificates.crt` is the system CA bundle on Debian and Ubuntu; use your system's. The same commands are
+in [scripts/demo.sh](scripts/demo.sh). The [Quickstart guide](docs/guide/quickstart.md) has the full walk-through.
 ## What it does
 
 - **Caches and coalesces reads.** The same read from several agents goes to GitHub once.
