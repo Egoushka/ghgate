@@ -1,6 +1,16 @@
 # Changelog
 
 
+## v1.0.1 (2026-12-20)
+
+### Fixes
+- **proxy:** Scope limited clients GraphQL by repository and node id
+
+### Other
+- **readme:** Rewrite in the README-kit layout with verified claims (#32)
+
+
+
 ## v1.0.0 (2026-12-16)
 
 ### Other
