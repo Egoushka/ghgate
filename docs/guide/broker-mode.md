@@ -23,7 +23,7 @@ Add `repos` and `perms` to a client:
 
 - `repos` entries are `owner/name`, or `owner/*` for every repository of an owner. Names are lowercased. Anything else fails at start (`must be owner/name or owner/*`). A partial wildcard in the name is not accepted.
 - `perms` maps a GitHub permission name to `read`, `write` or `admin`.
-- A client with `repos` gets `403` for any request that does not name an allowed repository. Its writes use an installation token narrowed to those repositories at mint time.
+- A client with `repos` gets `403` for any request that does not name an allowed repository. Its writes use an installation token narrowed to those repositories at mint time. Its GraphQL requests must name allowed repositories of one owner: a `repository(owner: ..., name: ...)` field or a node id learned from an earlier successful response. Its GraphQL reads and writes also use installation tokens narrowed to those repositories, and GraphQL is refused for a limited client when the needed credential is a PAT.
 - `perms` requires an App write credential. Without one, ghgate refuses the config.
 
 If you want a separate App only for scoped clients, set `scoped_write` (it must be an App). Clients without `repos` or `perms` keep using `write`, which can stay a PAT.

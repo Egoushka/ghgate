@@ -71,6 +71,7 @@ type Server struct {
 	log        *slog.Logger
 	stats      *Stats
 	clients    []client
+	nodes      *nodeTable
 	intercept  map[string]target
 	maxEntry   int64
 	fresh      time.Duration
@@ -120,7 +121,7 @@ func New(cfg *config.Config, opt Options) (*Server, error) {
 	}
 	s := &Server{
 		cfg: cfg, ca: authority, cache: cache.New(int64(cfg.CacheMB) << 20), floor: floor.New(),
-		hc: hc, log: log, stats: newStats(), intercept: map[string]target{},
+		hc: hc, log: log, stats: newStats(), intercept: map[string]target{}, nodes: newNodeTable(),
 		maxEntry: int64(cfg.MaxEntryMB) << 20, fresh: time.Duration(cfg.FreshForMS) * time.Millisecond,
 	}
 	s.tunnelIdle = defaultTunnelIdle

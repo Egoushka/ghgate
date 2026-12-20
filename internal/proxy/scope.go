@@ -104,6 +104,18 @@ func (s *Server) inScope(cl *client, api bool, r *http.Request) bool {
 	return ok && cl.scope.allows(o, n)
 }
 
+// readToken uses the read credential. A limited client's read is narrowed to that client's
+// repositories when the credential is an App, so even a GraphQL body cannot reach another repo.
+func (s *Server) readToken(ctx context.Context, in *apiReq) (tok, label string, err error) {
+	if in != nil && in.cl != nil && in.cl.scope.limited() && in.owner != "" {
+		if ss, ok := s.read.(creds.ScopedSource); ok {
+			tok, label, _, err = ss.TokenScoped(ctx, in.owner, in.cl.scope.names(in.owner), nil)
+			return
+		}
+	}
+	return s.read.Token(ctx, in.owner)
+}
+
 // writeToken is the write credential's token for cl: narrowed to the client's repositories and permissions when
 // the credential is an App, the plain token otherwise. A client with app_write and no scope gets the scoped_write
 // App's plain installation token.

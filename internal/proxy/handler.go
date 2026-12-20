@@ -73,16 +73,24 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, host string, t t
 	}
 	rc.client = cl.name
 	r.Header.Del("Authorization")
-	if !s.inScope(cl, t.api, r) {
+	if t.api {
+		// GraphQL carries its repository scope in the body, which handleAPI reads and checks before
+		// anything goes upstream. Every other API request names a repository in its path.
+		gqlReq := r.Method == http.MethodPost && route.IsGraphQLPath(r.URL.Path)
+		if !gqlReq && !s.inScope(cl, true, r) {
+			s.refuse(sw, rc, http.StatusForbidden, "ghgate: this client token is limited to its allowed repositories, and this request names none of them")
+			rc.outcome = "bypass"
+			return
+		}
+		s.handleAPI(sw, r, cl, t, rc)
+		return
+	}
+	if !s.inScope(cl, false, r) {
 		s.refuse(sw, rc, http.StatusForbidden, "ghgate: this client token is limited to its allowed repositories, and this request names none of them")
 		rc.outcome = "bypass"
 		return
 	}
-	if t.api {
-		s.handleAPI(sw, r, cl, t, rc)
-	} else {
-		s.handleWeb(sw, r, cl, t, rc)
-	}
+	s.handleWeb(sw, r, cl, t, rc)
 }
 
 func (s *Server) refuse(w http.ResponseWriter, rc *rec, status int, msg string) {
@@ -96,6 +104,7 @@ type apiReq struct {
 	body              []byte
 	owner, resource   string
 	cl                *client
+	gqlRefs           []string // repositories a GraphQL request names (lowercase owner/repo), for node-id learning
 	cacheable         bool
 	user              bool // only a user credential can answer it: use write, never the App
 	bodyHash          string
@@ -133,14 +142,48 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 			return
 		}
 	}
+	kind := route.Classify(r.Method, r.URL.Path, body)
+	var gqlOwner string
+	var gqlRefs []string
+	if gql {
+		var reason string
+		gqlOwner, gqlRefs, reason = s.scopeGraphQL(cl, body)
+		if reason != "" {
+			s.refuse(w, rc, http.StatusForbidden, reason)
+			rc.outcome = "bypass"
+			return
+		}
+		if cl.scope != nil && cl.scope.limited() {
+			// A limited client's GraphQL runs only with an App token narrowed to its repositories.
+			// A PAT cannot be narrowed, so accepting the request would rely on parsing alone.
+			if kind == route.Write {
+				if _, ok := s.scopedW.(creds.ScopedSource); !ok {
+					s.refuse(w, rc, http.StatusForbidden, limitedGraphQLMsg)
+					rc.outcome = "bypass"
+					return
+				}
+			} else if _, ok := s.read.(creds.ScopedSource); !ok {
+				s.refuse(w, rc, http.StatusForbidden, limitedGraphQLMsg)
+				rc.outcome = "bypass"
+				return
+			}
+			if userOnly(r.URL.Path, body) {
+				s.refuse(w, rc, http.StatusForbidden, limitedGraphQLMsg)
+				rc.outcome = "bypass"
+				return
+			}
+		}
+	}
 	if destructiveRepoCall(r, body) {
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: deleting or transferring a repository is never routed, for any client or credential (kiwi exclusion)")
 		rc.outcome = "bypass"
 		return
 	}
 	resource := s.resourceFor(r.URL.Path, gql)
-	kind := route.Classify(r.Method, r.URL.Path, body)
 	owner := s.ownerFor(r.URL.Path)
+	if gql && gqlOwner != "" {
+		owner = gqlOwner
+	}
 	user := cl.canWrite && s.userCredential() && userOnly(r.URL.Path, body)
 	viaWrite := s.readViaWrite(owner) || user
 	if gql && s.sameCred && !cl.canWrite {
@@ -158,17 +201,18 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		return
 	}
 	if kind == route.Write {
-		s.handleWrite(w, r, cl, t, rc, body, gql, resource, user)
+		s.handleWrite(w, r, cl, t, rc, body, gql, resource, user, owner, gqlRefs)
 		return
 	}
 	in := &apiReq{method: r.Method, base: t.base, uri: r.URL.RequestURI(), hdr: apiHeaders(r.Header), body: body,
-		cl: cl, owner: owner, resource: resource, cacheable: r.Method == http.MethodGet, user: user}
+		cl: cl, owner: owner, resource: resource, cacheable: r.Method == http.MethodGet, user: user, gqlRefs: gqlRefs}
 	if gql {
 		sum := sha256.Sum256(body)
 		in.bodyHash = hex.EncodeToString(sum[:])
 	}
 	if in.cacheable && s.fresh > 0 {
 		if e := s.cache.Get(in.key(hRead)); e != nil && time.Since(e.Validated) < s.fresh {
+			s.learnNodeIDs(r.URL.RequestURI(), gqlRefs, e.Status, e.Header, e.Body)
 			s.serve(w, &result{status: e.Status, header: e.Header, body: e.Body}, "fresh", rc)
 			return
 		}
@@ -204,6 +248,9 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		rc.upMS = res.ms
 	}
 	rc.refused = res.refusal
+	if res.err == nil && !res.overflow && res.status/100 == 2 {
+		s.learnNodeIDs(r.URL.RequestURI(), gqlRefs, res.status, res.header, res.body)
+	}
 	s.serve(w, res, outcome, rc)
 }
 
@@ -239,17 +286,14 @@ func (s *Server) fetchRead(ctx context.Context, in *apiReq, retry bool, first st
 
 // upstream performs one credential's attempt: conditional request, floor check, caching.
 func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN int) *result {
-	src := s.read
-	if kind == hWrite {
-		src = s.write
-	}
-	tok, label, err := src.Token(ctx, in.owner)
-	if kind == hWrite {
-		if in.user {
-			tok, label, err = s.write.Token(ctx, in.owner)
-		} else {
-			tok, label, err = s.writeToken(ctx, in.cl, in.owner)
-		}
+	var tok, label string
+	var err error
+	if kind == hRead {
+		tok, label, err = s.readToken(ctx, in)
+	} else if in.user {
+		tok, label, err = s.write.Token(ctx, in.owner)
+	} else {
+		tok, label, err = s.writeToken(ctx, in.cl, in.owner)
 	}
 	if errors.Is(err, creds.ErrNoInstallation) && kind == hRead {
 		return &result{status: http.StatusNotFound, header: http.Header{"Content-Type": {"application/json"}},
@@ -447,7 +491,7 @@ func (s *Server) serve(w http.ResponseWriter, res *result, outcome string, rc *r
 // waitHint tells an agent what to do instead of sleeping until the bucket resets.
 const waitHint = " If you are a wheelhouse session: run `wh s wait-on $WHEELHOUSE_SESSION --on gh:budget` and end your turn (it wakes you at the reset); do not sleep or poll."
 
-func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t target, rc *rec, body []byte, gql bool, resource string, user bool) {
+func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t target, rc *rec, body []byte, gql bool, resource string, user bool, owner string, gqlRefs []string) {
 	if !cl.canWrite {
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: this client token cannot write")
 		rc.outcome = "bypass"
@@ -457,9 +501,9 @@ func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t tar
 	var tok, label string
 	var err error
 	if user {
-		tok, label, err = s.write.Token(ctx, s.ownerFor(r.URL.Path))
+		tok, label, err = s.write.Token(ctx, owner)
 	} else {
-		tok, label, err = s.writeToken(ctx, cl, s.ownerFor(r.URL.Path))
+		tok, label, err = s.writeToken(ctx, cl, owner)
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"message": "ghgate: write credential unavailable"})
@@ -507,6 +551,35 @@ func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t tar
 		s.cache.InvalidateRepo(p)
 	} else {
 		s.cache.InvalidateAll()
+	}
+	if gql {
+		limit := s.maxEntry
+		prefix, rerr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		if rerr != nil {
+			resp.Body.Close()
+			writeJSON(w, http.StatusBadGateway, map[string]string{"message": "ghgate: upstream read failed"})
+			return
+		}
+		full := int64(len(prefix)) <= limit
+		if full {
+			resp.Body.Close()
+			s.learnNodeIDs(r.URL.RequestURI(), gqlRefs, resp.StatusCode, resp.Header, prefix)
+		}
+		h := w.Header()
+		for k, v := range stripHop(resp.Header) {
+			h[k] = v
+		}
+		h.Set("X-Ghgate-Cache", "bypass")
+		rc.outcome = "bypass"
+		w.WriteHeader(resp.StatusCode)
+		if len(prefix) > 0 {
+			w.Write(prefix)
+		}
+		if !full {
+			io.Copy(w, resp.Body)
+			resp.Body.Close()
+		}
+		return
 	}
 	s.pipe(w, resp, rc, false)
 }

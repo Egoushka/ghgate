@@ -60,7 +60,7 @@ Exactly one of `pat_file`, `pat_env` or `app` per credential, and exactly one of
 
 When `read` is omitted, it falls back to `write`; every GraphQL POST then needs `can_write`, because it runs with the write credential. Two entries are one credential when they name the same `pat_file` (after resolving symlinks), the same `pat_env`, or the same App id.
 
-**App mode and the owner.** A request names an owner in the path (`/repos/o/...`, `/orgs/o`, `/users/o`). One without (GraphQL, `/user`, `/repositories/N`) uses the installation of `default_owner` when that is set. Otherwise only clients with `can_write` get it, read with the `write` credential; a read-only client gets `403` before anything goes upstream (gate r3). There is no "first installation" guess. GraphQL answers a repository the installation cannot see with `200` and partial data, so the 404/403 retry does not cover it. A failed `/app/installations` load is not retried for 60 s.
+**App mode and the owner.** A request names an owner in the path (`/repos/o/...`, `/orgs/o`, `/users/o`) or in its GraphQL body (`repository(owner: ..., name: ...)`, or node ids learned from earlier successful responses). A request without one (GraphQL that names no repository, `/user`, `/repositories/N`) uses the installation of `default_owner` when that is set. Otherwise only clients with `can_write` get it, read with the `write` credential; a read-only client gets `403` before anything goes upstream (gate r3). There is no "first installation" guess. GraphQL answers a repository the installation cannot see with `200` and partial data, so the 404/403 retry does not cover it. A failed `/app/installations` load is not retried for 60 s.
 
 **Routing.**
 
@@ -132,11 +132,21 @@ way a consumer gets GitHub access.
   token lasts 1 h and is minted by ghgate; nobody rotates anything.
 - Each client may carry `repos` (`owner/name`, or `owner/*`) and `perms` (GitHub permission name to
   `read|write|admin`):
-  - A limited client gets `403` for any request that names no allowed repository: other repositories, GraphQL,
-    `/user`, `/orgs/...`, dot-segment paths. `/rate_limit` is allowed. Nothing goes upstream.
+  - A limited client gets `403` for any request that names no allowed repository: other repositories, `/user`,
+    `/orgs/...`, dot-segment paths, and GraphQL that names no allowed repository (malformed, anonymous, `viewer`,
+    multiple owners, or a node id it has not learned). `/rate_limit` is allowed. Nothing goes upstream.
+  - A limited client's GraphQL request names repositories in one of two ways: a `repository(owner: ..., name: ...)`
+    field in the document or variables, or a node id learned from an earlier successful GraphQL or REST response
+    of this ghgate process. Every repository it names must be allowed and all must have one owner, which supplies
+    the installation. A mutation whose ids were never learned is refused. The body is scanned as GraphQL tokens,
+    not by substring, so comments and strings cannot spoof a repository.
   - Its writes (API writes, git over HTTPS, the read retry with the write credential) use an installation token
     narrowed at mint time to the client's repository names and `perms`, so GitHub enforces the ceiling too.
-    Narrowed tokens are cached per owner, repository set and permission set, and renewed 10 min before expiry.
+    Its GraphQL reads use an installation token narrowed to the allowed repository names and its GraphQL
+    writes narrow to the client's `perms` too, so the body scan is not the only boundary. GraphQL is refused
+    for a limited client when the needed credential is a PAT (not an App) or can only be answered with
+    `write`. Narrowed tokens are cached per owner, repository set and permission set, and renewed 10 min
+    before expiry.
   - `perms` needs an `app` write credential (rejected at load otherwise): a PAT cannot be narrowed.
 - **Token vending**, for consumers that cannot use a proxy (a `git pull` job, a CI step):
   `POST /v1/token` on the proxy listener, `Authorization: Bearer <client token>`, optional body
@@ -147,7 +157,8 @@ way a consumer gets GitHub access.
   client's whole scope, which is refused (`400`) when it spans owners.
 - **The PAT survives only where an App cannot act**: user-scoped or cross-owner endpoints (`GET /user`, GraphQL
   `viewer`, notifications), GHCR package pulls by a user, and GitHub Actions secrets the App is not installed for.
-  Those clients keep `can_write` without `repos`, and use `pat_env`.
+  Those clients keep `can_write` without `repos`, and use `pat_env`. A repo-limited client's GraphQL never
+  receives the PAT, including for `viewer`.
 
 **Contract field.** The homelab service contract renders clients from
 `x-homelab.identity.github: {repos: [...], perms: {...}, write: bool}` (homelab `tools/render-ghgate.py`).
@@ -155,7 +166,8 @@ way a consumer gets GitHub access.
 | # | Check |
 |---|---|
 | AC13 | A limited client's write mints an installation token with `repositories` and `permissions` from its config; an unlimited client's mint has no narrowing. |
-| AC14 | A limited client gets 403, with 0 upstream requests, for other repositories, GraphQL, `/user`, dot-segment paths and git on another repository; `owner/*` and `/rate_limit` pass. |
+| AC14 | A limited client gets 403, with 0 upstream requests, for other repositories, GraphQL that names no allowed repository (including anonymous, `viewer`, malformed and non-POST), `/user`, dot-segment paths and git on another repository; `owner/*` and `/rate_limit` pass. |
+| AC19 | A limited client's GraphQL query or node-id mutation that resolves to one allowed owner's allowed repositories runs with an App token narrowed to its repository names and (for writes) `perms`; node ids are learned from successful GraphQL and REST responses and an unknown id is refused. |
 | AC15 | `POST /v1/token` needs a limited can_write client; narrows to the request; refuses repos or permissions above the scope. |
 | AC17 | With `scoped_write`, a limited client writes with the App and an unlimited one with `write`. |
 | AC18 | A client with `app_write` (needs `scoped_write` and `default_owner`) reads and writes with the App, including GraphQL; `/user`, `/user/...`, `/notifications` and GraphQL `viewer` use `write`; a 404/403 read retries with `write`; a read-only client never gets `write`. |
