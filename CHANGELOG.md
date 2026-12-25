@@ -1,6 +1,13 @@
 # Changelog
 
 
+## v1.1.0 (2026-12-25)
+
+### Features
+- **proxy:** Let a bound client create private repositories
+
+
+
 ## v1.0.1 (2026-12-20)
 
 ### Fixes
