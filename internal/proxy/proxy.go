@@ -53,10 +53,12 @@ type client struct {
 	hash     [32]byte
 	canWrite bool
 	scope    *scope
-	appWrite bool // writes use scoped_write though the client has no scope
+	appWrite bool   // writes use scoped_write though the client has no scope
+	create   string // owner it may create private repositories for (lowercase); empty = none
 }
 
 type Server struct {
+	createdMu  sync.Mutex // one writer of created-repos.json
 	cfg        *config.Config
 	ca         *ca.Set
 	cache      *cache.Cache
@@ -177,9 +179,12 @@ func New(cfg *config.Config, opt Options) (*Server, error) {
 	}
 	for _, c := range cfg.Clients {
 		b, _ := hex.DecodeString(c.TokenSHA256)
-		cl := client{name: c.Name, canWrite: c.CanWrite, scope: newScope(c), appWrite: c.AppWrite}
+		cl := client{name: c.Name, canWrite: c.CanWrite, scope: newScope(c), appWrite: c.AppWrite, create: c.CreatePrivate}
 		copy(cl.hash[:], b)
 		s.clients = append(s.clients, cl)
+	}
+	if err := s.loadCreated(); err != nil {
+		log.Error("created-repos.json could not be set aside", "err", err)
 	}
 	return s, nil
 }

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Egoushka/ghgate/internal/config"
@@ -15,16 +16,18 @@ import (
 
 // scope is a client's repository allowlist and permission ceiling (config Client.Repos and Client.Perms).
 type scope struct {
-	repos  map[string]bool // "owner/name"
-	owners map[string]bool // "owner/*"
-	perms  map[string]string
+	mu      sync.RWMutex    // guards repos and created, which create_private extends while serving
+	repos   map[string]bool // "owner/name"
+	owners  map[string]bool // "owner/*"
+	created map[string]bool // the part of repos that create_private added
+	perms   map[string]string
 }
 
 func newScope(c config.Client) *scope {
 	if len(c.Repos) == 0 && len(c.Perms) == 0 {
 		return nil
 	}
-	sc := &scope{repos: map[string]bool{}, owners: map[string]bool{}, perms: c.Perms}
+	sc := &scope{repos: map[string]bool{}, created: map[string]bool{}, owners: map[string]bool{}, perms: c.Perms}
 	for _, r := range c.Repos {
 		if o, n, _ := strings.Cut(r, "/"); n == "*" {
 			sc.owners[o] = true
@@ -36,27 +39,93 @@ func newScope(c config.Client) *scope {
 }
 
 // limited reports whether the client has a repository allowlist.
-func (sc *scope) limited() bool { return sc != nil && len(sc.repos)+len(sc.owners) > 0 }
+func (sc *scope) limited() bool {
+	if sc == nil {
+		return false
+	}
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	return len(sc.repos)+len(sc.owners) > 0
+}
+
+// add allows one more, created, repository ("owner/name", lowercase).
+func (sc *scope) add(full string) {
+	sc.mu.Lock()
+	defer sc.mu.Unlock()
+	if !sc.repos[full] {
+		sc.repos[full], sc.created[full] = true, true
+	}
+}
+
+// list returns the configured repositories, "owner/*" for a whole owner, sorted. A created one must be asked for by name.
+func (sc *scope) list() []string {
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	var out []string
+	for r := range sc.repos {
+		if !sc.created[r] {
+			out = append(out, r)
+		}
+	}
+	for o := range sc.owners {
+		out = append(out, o+"/*")
+	}
+	sort.Strings(out)
+	return out
+}
 
 func (sc *scope) allows(owner, repo string) bool {
 	owner, repo = strings.ToLower(owner), strings.ToLower(repo)
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
 	return sc.owners[owner] || sc.repos[owner+"/"+repo]
 }
 
 // names returns the repository names to narrow an owner's token to: none when the owner is allowed whole.
-func (sc *scope) names(owner string) []string {
+// GitHub refuses a whole token when one named repository is gone, so created repositories never share one with the
+// configured ones: a request about a created repository (refs, "owner/name") gets a token for its refs alone.
+func (sc *scope) names(owner string, refs []string) []string {
 	owner = strings.ToLower(owner)
-	if sc == nil || sc.owners[owner] {
+	if sc == nil {
 		return nil
 	}
-	var out []string
+	sc.mu.RLock()
+	defer sc.mu.RUnlock()
+	if sc.owners[owner] {
+		return nil
+	}
+	var own, out []string
+	created := false
+	for _, r := range refs {
+		r = strings.ToLower(r)
+		if o, n, _ := strings.Cut(r, "/"); o == owner && sc.repos[r] {
+			own = append(own, n)
+			created = created || sc.created[r]
+		}
+	}
+	if created {
+		sort.Strings(own)
+		return own
+	}
 	for r := range sc.repos {
-		if o, n, _ := strings.Cut(r, "/"); o == owner {
+		if o, n, _ := strings.Cut(r, "/"); o == owner && !sc.created[r] {
 			out = append(out, n)
 		}
 	}
 	sort.Strings(out)
 	return out
+}
+
+// refsOf names the repository of a REST or github.com request as names wants it.
+func refsOf(api bool, path string) []string {
+	f := repoOfWeb
+	if api {
+		f = repoOfAPI
+	}
+	if o, n, ok := f(path); ok {
+		return []string{o + "/" + n}
+	}
+	return nil
 }
 
 // repoOfAPI names the repository an API path is about. ok is false for paths that name none
@@ -109,7 +178,7 @@ func (s *Server) inScope(cl *client, api bool, r *http.Request) bool {
 func (s *Server) readToken(ctx context.Context, in *apiReq) (tok, label string, err error) {
 	if in != nil && in.cl != nil && in.cl.scope.limited() && in.owner != "" {
 		if ss, ok := s.read.(creds.ScopedSource); ok {
-			tok, label, _, err = ss.TokenScoped(ctx, in.owner, in.cl.scope.names(in.owner), nil)
+			tok, label, _, err = ss.TokenScoped(ctx, in.owner, in.cl.scope.names(in.owner, in.refs()), nil)
 			return
 		}
 	}
@@ -119,10 +188,10 @@ func (s *Server) readToken(ctx context.Context, in *apiReq) (tok, label string, 
 // writeToken is the write credential's token for cl: narrowed to the client's repositories and permissions when
 // the credential is an App, the plain token otherwise. A client with app_write and no scope gets the scoped_write
 // App's plain installation token.
-func (s *Server) writeToken(ctx context.Context, cl *client, owner string) (tok, label string, err error) {
+func (s *Server) writeToken(ctx context.Context, cl *client, owner string, refs []string) (tok, label string, err error) {
 	if cl != nil && cl.scope != nil {
 		if ss, ok := s.scopedW.(creds.ScopedSource); ok {
-			tok, label, _, err = ss.TokenScoped(ctx, owner, cl.scope.names(owner), cl.scope.perms)
+			tok, label, _, err = ss.TokenScoped(ctx, owner, cl.scope.names(owner, refs), cl.scope.perms)
 			return
 		}
 		return s.scopedW.Token(ctx, owner)
@@ -189,13 +258,7 @@ func (s *Server) handleVend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Repos) == 0 {
-		for x := range cl.scope.repos {
-			req.Repos = append(req.Repos, x)
-		}
-		for o := range cl.scope.owners {
-			req.Repos = append(req.Repos, o+"/*")
-		}
-		sort.Strings(req.Repos)
+		req.Repos = cl.scope.list()
 	}
 	owner, names := "", []string{}
 	for _, full := range req.Repos {

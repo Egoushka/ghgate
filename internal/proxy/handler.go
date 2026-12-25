@@ -73,6 +73,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, host string, t t
 	}
 	rc.client = cl.name
 	r.Header.Del("Authorization")
+	if t.api && createsRepo(cl, r) {
+		s.handleCreate(sw, r, cl, t, rc)
+		return
+	}
 	if t.api {
 		// GraphQL carries its repository scope in the body, which handleAPI reads and checks before
 		// anything goes upstream. Every other API request names a repository in its path.
@@ -108,6 +112,18 @@ type apiReq struct {
 	cacheable         bool
 	user              bool // only a user credential can answer it: use write, never the App
 	bodyHash          string
+}
+
+// refs names the repositories the request is about.
+func (in *apiReq) refs() []string {
+	if len(in.gqlRefs) > 0 {
+		return in.gqlRefs
+	}
+	u, err := url.ParseRequestURI(in.uri) // decoded, like the path inScope checked
+	if err != nil {
+		return nil
+	}
+	return refsOf(true, u.Path)
 }
 
 func (in *apiReq) key(kind string) string {
@@ -293,7 +309,7 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 	} else if in.user {
 		tok, label, err = s.write.Token(ctx, in.owner)
 	} else {
-		tok, label, err = s.writeToken(ctx, in.cl, in.owner)
+		tok, label, err = s.writeToken(ctx, in.cl, in.owner, in.refs())
 	}
 	if errors.Is(err, creds.ErrNoInstallation) && kind == hRead {
 		return &result{status: http.StatusNotFound, header: http.Header{"Content-Type": {"application/json"}},
@@ -503,7 +519,11 @@ func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t tar
 	if user {
 		tok, label, err = s.write.Token(ctx, owner)
 	} else {
-		tok, label, err = s.writeToken(ctx, cl, owner)
+		refs := gqlRefs
+		if !gql {
+			refs = refsOf(true, r.URL.Path)
+		}
+		tok, label, err = s.writeToken(ctx, cl, owner, refs)
 	}
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"message": "ghgate: write credential unavailable"})
@@ -607,7 +627,7 @@ func (s *Server) handleWeb(w *statusWriter, r *http.Request, cl *client, t targe
 		return
 	}
 	seg := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 2)[0]
-	tok, _, err := s.writeToken(r.Context(), cl, seg)
+	tok, _, err := s.writeToken(r.Context(), cl, seg, refsOf(false, p))
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"message": "ghgate: write credential unavailable"})
 		return

@@ -25,6 +25,10 @@ type Client struct {
 	// unlimited client can draw on the App's own rate limit. Requests only a user can make (/user, /notifications,
 	// GraphQL viewer) still use the write credential. Needs scoped_write and default_owner.
 	AppWrite bool `json:"app_write,omitempty"`
+	// CreatePrivate names the user this limited client may create private repositories for (POST /user/repos, made
+	// with the write PAT, whose user it must be). A created repository joins the client's repos and is kept in
+	// state_dir/created-repos.json.
+	CreatePrivate string `json:"create_private,omitempty"`
 }
 
 type App struct {
@@ -174,6 +178,13 @@ func (c *Config) Normalize() error {
 		if cl.AppWrite && (c.ScopedWrite == nil || c.DefaultOwner == "") {
 			return fmt.Errorf("config: client %q has app_write, which needs scoped_write and default_owner", cl.Name)
 		}
+		if cl.CreatePrivate != "" {
+			o := strings.ToLower(strings.TrimSpace(cl.CreatePrivate))
+			if !ownerPat.MatchString(o) || !cl.CanWrite || len(cl.Repos) == 0 || c.Write.App != nil {
+				return fmt.Errorf("config: client %q: create_private must be a user name and needs can_write, repos and a PAT write credential", cl.Name)
+			}
+			c.Clients[i].CreatePrivate = o
+		}
 		if len(cl.Perms) > 0 && scoped.App == nil {
 			return fmt.Errorf("config: client %q has perms, which only an App write credential can honour", cl.Name)
 		}
@@ -183,6 +194,7 @@ func (c *Config) Normalize() error {
 
 var (
 	repoPat  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*/([a-z0-9._-]+|\*)$`)
+	ownerPat = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	permName = regexp.MustCompile(`^[a-z_]+$`)
 )
 

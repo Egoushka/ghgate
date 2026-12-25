@@ -147,6 +147,12 @@ way a consumer gets GitHub access.
     for a limited client when the needed credential is a PAT (not an App) or can only be answered with
     `write`. Narrowed tokens are cached per owner, repository set and permission set, and renewed 10 min
     before expiry.
+  - `create_private` (a user name) lets a limited client send one user-scoped request, `POST /user/repos`: ghgate
+    accepts `name`, `private: true`, `description` and `auto_init`, refuses anything else with `400`, builds the
+    upstream body again and sends it with the `write` PAT. A repository GitHub reports as private and owned by that
+    user joins the client's allowlist, also after a restart. The answer carries no clone token.
+    A created repository gets installation tokens of its own, so deleting or renaming it leaves the others working;
+    `POST /v1/token` includes it only when the request names it.
   - `perms` needs an `app` write credential (rejected at load otherwise): a PAT cannot be narrowed.
 - **Token vending**, for consumers that cannot use a proxy (a `git pull` job, a CI step):
   `POST /v1/token` on the proxy listener, `Authorization: Bearer <client token>`, optional body
@@ -172,6 +178,7 @@ way a consumer gets GitHub access.
 | AC17 | With `scoped_write`, a limited client writes with the App and an unlimited one with `write`. |
 | AC18 | A client with `app_write` (needs `scoped_write` and `default_owner`) reads and writes with the App, including GraphQL; `/user`, `/user/...`, `/notifications` and GraphQL `viewer` use `write`; a 404/403 read retries with `write`; a read-only client never gets `write`. |
 | AC16 | Config rejects a bad repo, permission name or level, and `perms` without an App write credential. |
+| AC20 | With `create_private`, a limited client creates a private repository and reaches it, also after a restart; public, unknown-field and other user-scoped requests are refused with 0 upstream requests; removing the setting removes the created repositories. |
 
 ## Not in v0
 

@@ -54,6 +54,7 @@ At least one of `read` and `write` is required, and at least one client. Zero or
 | `can_write` | may send writes |
 | `app_write` | writes use `scoped_write` (the App) though the client has no `repos` or `perms`; needs `scoped_write` and `default_owner` |
 | `repos` | optional allowlist, `owner/name` or `owner/*` |
+| `create_private` | user this client may create private repositories for with `POST /user/repos`; needs `can_write`, `repos` and a PAT in `write`. A created repository joins the client's `repos` (kept in `state_dir/created-repos.json`) |
 | `perms` | optional permission ceiling, name to `read`, `write` or `admin` |
 
 ### Credentials
