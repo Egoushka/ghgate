@@ -31,6 +31,7 @@ type rec struct {
 	calls   int
 	upMS    int64
 	refused bool
+	repo    string // the owner/name an API request named in its path, else ""
 }
 
 type statusWriter struct {
@@ -206,6 +207,9 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: deleting or transferring a repository is never routed, for any client or credential (kiwi exclusion)")
 		rc.outcome = "bypass"
 		return
+	}
+	if o, n, ok := repoOfAPI(r.URL.Path); ok {
+		rc.repo = url.PathEscape(o) + "/" + url.PathEscape(n)
 	}
 	resource := s.resourceFor(r.URL.Path, gql)
 	owner := s.ownerFor(r.URL.Path)
@@ -498,9 +502,28 @@ func (s *Server) learnResource(uri string, h http.Header) {
 	}
 }
 
+var numberedRepo = regexp.MustCompile(`(<[^>?]*?)/repositories/\d+([/?>])`)
+
+// namedLinks returns Link values whose page links name repo ("owner/name") as the request did. GitHub links the
+// next page by the repository's number, which names no repository a limited client is allowed (scope.go), so
+// every list longer than one page was refused. The result is a copy: res.header is shared with the cache.
+func namedLinks(links []string, repo string) []string {
+	if repo == "" {
+		return links
+	}
+	out := make([]string, len(links))
+	for i, l := range links {
+		out[i] = numberedRepo.ReplaceAllString(l, "${1}/repos/"+strings.ReplaceAll(repo, "$", "$$")+"${2}")
+	}
+	return out
+}
+
 func (s *Server) serve(w http.ResponseWriter, res *result, outcome string, rc *rec) {
 	h := w.Header()
 	for k, v := range res.header {
+		if k == "Link" {
+			v = namedLinks(v, rc.repo)
+		}
 		h[k] = v
 	}
 	h.Set("X-Ghgate-Cache", outcome)
