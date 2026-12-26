@@ -173,9 +173,33 @@ func (s *Server) inScope(cl *client, api bool, r *http.Request) bool {
 	return ok && cl.scope.allows(o, n)
 }
 
-// readToken uses the read credential. A limited client's read is narrowed to that client's
-// repositories when the credential is an App, so even a GraphQL body cannot reach another repo.
+// restricted reports a client whose writes are limited: none at all, or only the permissions in perms.
+func (c *client) restricted() bool {
+	return !c.canWrite || c.scope != nil && len(c.scope.perms) > 0
+}
+
+// readOnlyToken is the read credential's token for a restricted client: every permission at read, narrowed to the
+// client's repositories, so GitHub enforces "read" whatever ghgate made of the request. A PAT cannot be narrowed.
+func (s *Server) readOnlyToken(ctx context.Context, cl *client, owner string, refs []string) (tok, label string, err error) {
+	ro, ok := s.read.(creds.ReadOnlySource)
+	if !ok {
+		return s.read.Token(ctx, owner)
+	}
+	var names []string
+	if cl.scope.limited() && owner != "" {
+		names = cl.scope.names(owner, refs)
+	}
+	tok, label, _, err = ro.TokenReadOnly(ctx, owner, names)
+	return
+}
+
+// readToken uses the read credential. A restricted client gets a read-only token. A limited client's read is
+// narrowed to that client's repositories when the credential is an App, so even a GraphQL body cannot reach
+// another repo.
 func (s *Server) readToken(ctx context.Context, in *apiReq) (tok, label string, err error) {
+	if in != nil && in.cl != nil && in.cl.restricted() {
+		return s.readOnlyToken(ctx, in.cl, in.owner, in.refs())
+	}
 	if in != nil && in.cl != nil && in.cl.scope.limited() && in.owner != "" {
 		if ss, ok := s.read.(creds.ScopedSource); ok {
 			tok, label, _, err = ss.TokenScoped(ctx, in.owner, in.cl.scope.names(in.owner, in.refs()), nil)
@@ -189,6 +213,11 @@ func (s *Server) readToken(ctx context.Context, in *apiReq) (tok, label string, 
 // the credential is an App, the plain token otherwise. A client with app_write and no scope gets the scoped_write
 // App's plain installation token.
 func (s *Server) writeToken(ctx context.Context, cl *client, owner string, refs []string) (tok, label string, err error) {
+	// git fetch comes through here too: where the read credential can be narrowed, a client that cannot write
+	// gets the read-only token for it.
+	if _, ok := s.read.(creds.ReadOnlySource); ok && cl != nil && !cl.canWrite {
+		return s.readOnlyToken(ctx, cl, owner, refs)
+	}
 	if cl != nil && cl.scope != nil {
 		if ss, ok := s.scopedW.(creds.ScopedSource); ok {
 			tok, label, _, err = ss.TokenScoped(ctx, owner, cl.scope.names(owner, refs), cl.scope.perms)

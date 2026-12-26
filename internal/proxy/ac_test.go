@@ -382,7 +382,7 @@ func TestAC11_ProxyUsesPerOwnerAppTokens(t *testing.T) {
 	h.api.fn = func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/app/installations":
-			io.WriteString(w, `[{"id":11,"account":{"login":"acme"}},{"id":22,"account":{"login":"globex"}}]`)
+			io.WriteString(w, `[{"id":11,"account":{"login":"acme"},"permissions":{"contents":"write","metadata":"read"}},{"id":22,"account":{"login":"globex"},"permissions":{"contents":"write","metadata":"read"}}]`)
 		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			id := strings.Split(r.URL.Path, "/")[3]
 			mu.Lock()

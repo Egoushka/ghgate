@@ -27,6 +27,12 @@ type ScopedSource interface {
 	TokenScoped(ctx context.Context, owner string, repos []string, perms map[string]string) (token, label string, expires time.Time, err error)
 }
 
+// ReadOnlySource is a ScopedSource that can also mint a token holding read permissions only.
+type ReadOnlySource interface {
+	ScopedSource
+	TokenReadOnly(ctx context.Context, owner string, repos []string) (token, label string, expires time.Time, err error)
+}
+
 // PAT reads a personal access token from a file and re-reads it when the file changes.
 type PAT struct {
 	path string

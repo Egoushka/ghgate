@@ -93,11 +93,8 @@ func DocumentHasMutation(doc string) bool {
 			}
 		case c == '"':
 			if strings.HasPrefix(doc[i:], `"""`) {
-				j := i + 3
-				for j < len(doc) && !(strings.HasPrefix(doc[j:], `"""`) && doc[j-1] != '\\') {
-					j++
-				}
-				if j >= len(doc) {
+				j := BlockStringEnd(doc, i+3)
+				if j < 0 {
 					return true
 				}
 				i = j + 3
@@ -108,7 +105,7 @@ func DocumentHasMutation(doc string) bool {
 				if doc[j] == '\\' {
 					j++
 				}
-				if j < len(doc) && doc[j] == '\n' {
+				if j < len(doc) && (doc[j] == '\n' || doc[j] == '\r') {
 					return true
 				}
 				j++
@@ -158,6 +155,22 @@ func DocumentHasMutation(doc string) bool {
 		}
 	}
 	return depth != 0 || state != start || ops == 0
+}
+
+// BlockStringEnd is the index of the closing quotes of a block string whose content starts at i, or -1. The
+// GraphQL grammar reads \""" as one unit, so the quotes after a backslash never close the string.
+func BlockStringEnd(doc string, i int) int {
+	for i < len(doc) {
+		switch {
+		case strings.HasPrefix(doc[i:], `\"""`):
+			i += 4
+		case strings.HasPrefix(doc[i:], `"""`):
+			return i
+		default:
+			i++
+		}
+	}
+	return -1
 }
 
 func isName(c byte) bool {

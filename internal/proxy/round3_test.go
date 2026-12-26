@@ -33,7 +33,7 @@ func appHarness(t *testing.T, defaultOwner string) *harness {
 	h.api.fn = func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/app/installations":
-			io.WriteString(w, `[{"id":1,"account":{"login":"zzz"}},{"id":11,"account":{"login":"acme"}}]`)
+			io.WriteString(w, `[{"id":1,"account":{"login":"zzz"},"permissions":{"contents":"write","metadata":"read"}},{"id":11,"account":{"login":"acme"},"permissions":{"contents":"write","metadata":"read"}}]`)
 		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			fmt.Fprintf(w, `{"token":"inst-%s","expires_at":%q}`, strings.Split(r.URL.Path, "/")[3], time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 		}

@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/Egoushka/ghgate/internal/route"
 )
 
 // nodeTable remembers which repository a GitHub GraphQL node id belongs to. A mutation such as
@@ -59,11 +61,8 @@ func lexGraphQL(doc string) ([]gqlTok, bool) {
 				i++
 			}
 		case strings.HasPrefix(doc[i:], `"""`):
-			j := i + 3
-			for j < len(doc) && !(strings.HasPrefix(doc[j:], `"""`) && doc[j-1] != '\\') {
-				j++
-			}
-			if j >= len(doc) {
+			j := route.BlockStringEnd(doc, i+3)
+			if j < 0 {
 				return nil, false
 			}
 			out = append(out, gqlTok{'s', doc[i+3 : j]})

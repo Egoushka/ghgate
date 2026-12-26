@@ -51,7 +51,7 @@ func brokerHarness(t *testing.T) (*harness, *mintLog) {
 	h.api.fn = func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/app/installations":
-			io.WriteString(w, `[{"id":11,"account":{"login":"acme"}},{"id":22,"account":{"login":"globex"}}]`)
+			io.WriteString(w, `[{"id":11,"account":{"login":"acme"},"permissions":{"contents":"write","metadata":"read"}},{"id":22,"account":{"login":"globex"},"permissions":{"contents":"write","metadata":"read"}}]`)
 		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			b, _ := io.ReadAll(r.Body)
 			ml.add(r.URL.Path + " " + string(b))
@@ -205,7 +205,7 @@ func TestAC17_ScopedWriteAppServesLimitedClientsAndPATTheRest(t *testing.T) {
 	h.api.fn = func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/app/installations":
-			io.WriteString(w, `[{"id":11,"account":{"login":"acme"}}]`)
+			io.WriteString(w, `[{"id":11,"account":{"login":"acme"},"permissions":{"contents":"write","metadata":"read"}}]`)
 		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			fmt.Fprintf(w, `{"token":"inst-app","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 		default:
@@ -239,7 +239,7 @@ func appWriteHarness(t *testing.T) *harness {
 	h.api.fn = func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/app/installations":
-			io.WriteString(w, `[{"id":11,"account":{"login":"acme"}}]`)
+			io.WriteString(w, `[{"id":11,"account":{"login":"acme"},"permissions":{"contents":"write","metadata":"read"}}]`)
 		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			fmt.Fprintf(w, `{"token":"inst-app","expires_at":%q}`, time.Now().Add(time.Hour).UTC().Format(time.RFC3339))
 		case r.URL.Path == "/repos/acme/hidden" && r.Header.Get("Authorization") == "Bearer inst-app":

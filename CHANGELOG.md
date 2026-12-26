@@ -1,6 +1,13 @@
 # Changelog
 
 
+## v1.1.1 (2026-12-26)
+
+### Fixes
+- **proxy:** Narrow tokens by client and tighten request parsing
+
+
+
 ## v1.1.0 (2026-12-25)
 
 ### Features

@@ -73,6 +73,18 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, host string, t t
 	}
 	rc.client = cl.name
 	r.Header.Del("Authorization")
+	// Only a plain path is forwarded: it is appended to the upstream base URL as written.
+	if r.URL.Opaque != "" || !strings.HasPrefix(r.URL.RequestURI(), "/") {
+		s.refuse(sw, rc, http.StatusBadRequest, "ghgate: the request target must be a path")
+		rc.outcome = "bypass"
+		return
+	}
+	// A GraphQL request is judged by its body, so it carries no query string.
+	if t.api && route.IsGraphQLPath(r.URL.Path) && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
+		s.refuse(sw, rc, http.StatusBadRequest, "ghgate: a GraphQL request takes no query string")
+		rc.outcome = "bypass"
+		return
+	}
 	if t.api && createsRepo(cl, r) {
 		s.handleCreate(sw, r, cl, t, rc)
 		return

@@ -31,6 +31,7 @@ const (
 type installation struct {
 	id    int64
 	login string
+	perms map[string]string // what the installation was granted (GitHub permission name -> read|write|admin)
 }
 
 type cachedTok struct {
@@ -173,12 +174,13 @@ func (a *App) loadInstallations(ctx context.Context) any {
 			Account struct {
 				Login string `json:"login"`
 			} `json:"account"`
+			Permissions map[string]string `json:"permissions"`
 		}
 		if err := a.call(ctx, http.MethodGet, fmt.Sprintf("/app/installations?per_page=100&page=%d", page), jwt, &out); err != nil {
 			return fail(err)
 		}
 		for _, o := range out {
-			all = append(all, installation{o.ID, o.Account.Login})
+			all = append(all, installation{o.ID, o.Account.Login, o.Permissions})
 		}
 		if len(out) < 100 {
 			break
@@ -387,6 +389,56 @@ func (a *App) TokenScoped(ctx context.Context, owner string, repos []string, per
 	})
 	r := v.(res)
 	return r.tok, a.label(owner), r.exp, r.err
+}
+
+// readable lists the GitHub permissions that have a read level. A read-only mint asks for the granted ones among
+// these and no others: a permission missing here costs a read, never adds a write. Write-only ones (workflows,
+// profile) are left out on purpose.
+var readable = map[string]bool{
+	"actions": true, "actions_variables": true, "administration": true, "artifact_metadata": true,
+	"attestations": true, "checks": true, "code_quality": true, "codespaces": true, "contents": true,
+	"dependabot_secrets": true, "deployments": true, "discussions": true, "environments": true, "issues": true,
+	"members": true, "merge_queues": true, "metadata": true, "organization_administration": true,
+	"organization_custom_properties": true, "organization_hooks": true, "organization_packages": true,
+	"organization_plan": true, "organization_projects": true, "organization_secrets": true,
+	"organization_self_hosted_runners": true, "packages": true, "pages": true, "pull_requests": true,
+	"repository_custom_properties": true, "repository_hooks": true, "repository_projects": true,
+	"secret_scanning_alerts": true, "secrets": true, "security_events": true, "single_file": true,
+	"statuses": true, "team_discussions": true, "variables": true, "vulnerability_alerts": true,
+}
+
+// TokenReadOnly is TokenScoped with every permission of the installation lowered to read, so GitHub itself refuses
+// a write made with the token. It fails rather than mint without a permissions list, which would grant them all.
+func (a *App) TokenReadOnly(ctx context.Context, owner string, repos []string) (string, string, time.Time, error) {
+	owner = strings.ToLower(owner)
+	inst, err := a.findInstallation(ctx, owner)
+	if err != nil {
+		return "", "", time.Time{}, err
+	}
+	perms := map[string]string{}
+	for name := range inst.perms {
+		if readable[name] {
+			perms[name] = "read"
+		}
+	}
+	if len(perms) == 0 {
+		a.forgetInstallations()
+		return "", "", time.Time{}, errors.New("creds: the installation reports no readable permission")
+	}
+	tok, label, exp, err := a.TokenScoped(ctx, owner, repos, perms)
+	if err != nil {
+		a.forgetInstallations()
+	}
+	return tok, label, exp, err
+}
+
+// forgetInstallations drops an installation list older than a minute, so changed permissions are read again.
+func (a *App) forgetInstallations() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.now().Sub(a.loadedAt) > time.Minute {
+		a.installs = nil
+	}
 }
 
 func (a *App) cachedKey(key string) (string, time.Time, bool) {

@@ -92,7 +92,7 @@ func gqlScopedHarness(t *testing.T) (*harness, *mintLog) {
 	h.api.fn = func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/app/installations":
-			io.WriteString(w, `[{"id":11,"account":{"login":"acme"}},{"id":22,"account":{"login":"nytka-app"}},{"id":33,"account":{"login":"egoushka"}},{"id":44,"account":{"login":"globex"}}]`)
+			io.WriteString(w, `[{"id":11,"account":{"login":"acme"},"permissions":{"contents":"write","metadata":"read"}},{"id":22,"account":{"login":"nytka-app"},"permissions":{"contents":"write","metadata":"read"}},{"id":33,"account":{"login":"egoushka"},"permissions":{"contents":"write","metadata":"read"}},{"id":44,"account":{"login":"globex"},"permissions":{"contents":"write","metadata":"read"}}]`)
 		case strings.HasSuffix(r.URL.Path, "/access_tokens"):
 			b, _ := io.ReadAll(r.Body)
 			n := len(ml.all()) + 1
