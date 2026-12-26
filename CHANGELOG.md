@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v1.1.2 (2026-12-26)
+
+### Fixes
+- **proxy:** Keep the user credential off restricted clients
+- **proxy:** Next-page links name the repository
+
+### Other
+- The check is go test ./..., so importers of a changed package run
+- Use neutral addresses in tests
+
+
+
 ## v1.1.1 (2026-12-26)
 
 ### Fixes
