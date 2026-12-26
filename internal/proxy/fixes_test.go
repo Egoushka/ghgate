@@ -344,7 +344,7 @@ func TestTunnelRefusesInternalDestinations(t *testing.T) {
 
 func TestBlockedIPs(t *testing.T) {
 	for _, ip := range []string{"127.0.0.1", "::1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "fe80::1", "fd00::1",
-		"100.64.0.4", "100.127.255.255", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1"} {
+		"100.101.102.101", "100.127.255.255", "0.0.0.0", "::", "224.0.0.1", "ff02::1", "::ffff:10.0.0.1", "::ffff:127.0.0.1"} {
 		if !blockedIP(net.ParseIP(ip)) {
 			t.Errorf("%s must be blocked", ip)
 		}

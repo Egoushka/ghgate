@@ -84,7 +84,7 @@ func TestReportNeverContainsPlantedSecrets(t *testing.T) {
 		"scoped_write":  map[string]any{"app": map[string]any{"id": 2, "key_env": "GHGATE_APP_KEY"}},
 		"default_owner": "acme",
 		"upstream_api":  "http://" + secretURLCreds + "@build-box.tail1234.ts.net:8080",
-		"upstream_web":  "http://10.1.2.3:9000 and 100.64.0.4 and 192.168.1.9 and vault.lab",
+		"upstream_web":  "http://10.1.2.3:9000 and 100.101.102.101 and 192.168.1.9 and vault.lab",
 	})
 	path := writeConfig(t, home, cfg)
 	environ := []string{
@@ -97,7 +97,7 @@ func TestReportNeverContainsPlantedSecrets(t *testing.T) {
 	}
 	out, _ := run(t, Options{ConfigPath: path, Environ: environ, Home: home, Version: "v0.1.0", Commit: strings.Repeat("a", 40)})
 
-	for _, s := range []string{secretEnvPAT, secretFilePAT, secretOther, secretHash, secretURLCreds, "tail1234", "BEGIN RSA", "10.1.2.3", "100.64.0.4", "192.168.1.9", "vault.lab", home} {
+	for _, s := range []string{secretEnvPAT, secretFilePAT, secretOther, secretHash, secretURLCreds, "tail1234", "BEGIN RSA", "10.1.2.3", "100.101.102.101", "192.168.1.9", "vault.lab", home} {
 		if strings.Contains(out, s) {
 			t.Errorf("report contains %q:\n%s", s, out)
 		}
