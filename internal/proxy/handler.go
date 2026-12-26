@@ -212,7 +212,8 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 	if gql && gqlOwner != "" {
 		owner = gqlOwner
 	}
-	user := cl.canWrite && s.userCredential() && userOnly(r.URL.Path, body)
+	// A restricted client is never routed to the user credential here: it cannot be narrowed to the client's limits.
+	user := !cl.restricted() && s.userCredential() && userOnly(r.URL.Path, body)
 	viaWrite := s.readViaWrite(owner) || user
 	if gql && s.sameCred && !cl.canWrite {
 		// The write credential does the read too, so a GraphQL document the
@@ -289,7 +290,7 @@ func (s *Server) fetchRead(ctx context.Context, in *apiReq, retry bool, first st
 		// The retry still draws on the shared bucket, so it keeps the read floor.
 		// A client with app_write would get the same App again; the retry exists to reach what the App cannot, so it uses write.
 		retryIn := in
-		if in.cl.appWrite && s.userCredential() {
+		if in.cl.appWrite && !in.cl.restricted() && s.userCredential() {
 			c := *in
 			c.user = true
 			retryIn = &c
