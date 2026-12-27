@@ -27,6 +27,65 @@ All tokens of one GitHub user share one limit of 5,000 REST calls an hour, and a
 
 ghgate sits between the agents and GitHub. Agents keep using unmodified `gh`, `git` and github-mcp.
 
+## What one gate in front of your agents buys
+
+- **Fifty agents can ask the same question for the price of one.** Identical reads sent together share one call to
+  GitHub, and a repeat is checked by ETag, which GitHub does not count against the limit. In the run below 50
+  simultaneous reads made 1 upstream call.
+- **An agent gets a pass, not your token.** The pass is read-only unless you say `can_write`, and no pass can delete or
+  transfer a repository through it. Your GitHub token stays in the ghgate process.
+- **Give one agent only the repositories it works on.** With a GitHub App as the write credential, `repos` and `perms`
+  limit a client, and `POST /v1/token` mints a one-hour token for a job that cannot use a proxy
+  ([broker mode](docs/guide/broker-mode.md)).
+- **Agents keep reading when GitHub cannot answer.** While GitHub is unreachable, erroring or out of budget, a cached
+  copy is served and marked with its age, so a script can tell it from a live one.
+- **Find the agent that spends the budget.** `GET /stats` counts requests, upstream calls, cache outcomes and refusals
+  for each client by name.
+- **Add a second bucket for reads.** A GitHub App has its own rate limit: point `read` at an App and `write` at your
+  token ([configuration](docs/guide/configuration.md#credentials)).
+
+It works with the tools agents already use: unmodified `gh`, `git` and
+[github-mcp](docs/guide/clients.md#github-mcp).
+
+## Try all of it with no GitHub account
+
+[`examples/offline/run.sh`](examples/offline/run.sh) starts ghgate in front of a
+[stand-in GitHub](examples/offline/fake_github.py) on your machine, with a read-only agent and a writing one. It needs
+`ghgate`, curl and Python 3, and ports 8898, 8899 and 18080. From a clone, with `ghgate` installed as in the [Quickstart](#quickstart):
+
+```bash
+bash examples/offline/run.sh
+```
+
+Output of one run with ghgate 1.2.1, the proxy's `Connection Established` lines left out and one message shortened:
+
+```text
+== 50 agents ask the same question at once
+     49 X-Ghgate-Cache: coalesced
+      1 X-Ghgate-Cache: miss
+calls that reached GitHub: 1
+== the same question later
+HTTP/1.1 200 OK
+X-Ghgate-Cache: revalidated
+== an agent with a read-only pass tries to write
+HTTP/1.1 403 Forbidden
+{"message":"ghgate: this client token cannot write"}
+== an agent that may write tries to delete the repository
+HTTP/1.1 403 Forbidden
+{"message":"ghgate: deleting or transferring a repository is never routed, for any client or credential (...)"}
+== GitHub goes away
+HTTP/1.1 200 OK
+X-Ghgate-Cache: stale
+X-Ghgate-Stale: true
+X-Ghgate-Stale-Age: 0
+X-Ghgate-Stale-Reason: upstream unreachable
+== who spent what
+reader requests 53 upstream 2 cache {'bypass': 1, 'coalesced': 49, 'miss': 1, 'revalidated': 1, 'stale': 1} refused 1
+writer requests 1 upstream 0 cache {'bypass': 1} refused 1
+```
+
+The reader made 53 requests and GitHub saw 2 of them, the second a check that costs nothing against the limit.
+
 ## Quickstart
 
 Install the latest release on Linux or macOS (the script checks the SHA-256), then write a config with one read-only client:
@@ -89,6 +148,18 @@ gh api repos/cli/cli --include | grep -i x-ghgate-cache    # revalidated: checke
 Reads (`GET`, and GraphQL documents without a `mutation`) use the read credential and are cached. Everything else uses the write credential and needs `can_write`. A write drops the cached entries of the repo it touched. Below `floor` remaining calls, reads get `429` with `Retry-After`. `GET /stats`, `GET /healthz` and `GET /ca.pem` are on the admin listener. Logs are one JSON line per request and never hold tokens, query strings or bodies.
 
 Each intercepted host has its own CA with x509 name constraints: it can sign for that exact host only.
+
+## Where it is going
+
+The [spec](SPEC.md#not-in-v0) lists what is left out today. None of it is scheduled.
+
+| What | State |
+|---|---|
+| Shared cache, client passes, broker mode, stale copies, per-client counts | Works today |
+| Waiting on CI that costs no calls, from webhook-fed state | Idea |
+| An MCP endpoint with compact answers shaped for agents | Idea |
+| Per-client budgets | Idea |
+| A disk cache and a dashboard | Idea |
 
 ## Help and feedback
 

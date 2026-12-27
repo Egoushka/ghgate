@@ -48,7 +48,7 @@ This file lists each measured claim about ghgate, its source, the command or fil
 ### Run acceptance tests
 
 ```sh
-cd /home/node/work/personal/ghgate
+cd ghgate
 go test ./...
 ```
 
@@ -57,7 +57,7 @@ These tests use a fake upstream on httptest TLS and verify all AC1-AC12 claims.
 ### Run live check
 
 ```sh
-cd /home/node/work/personal/ghgate
+cd ghgate
 GHGATE_CONFIG=ghgate.json \
   GHGATE_CLIENT_TOKEN=<client token> \
   REAL_PAT_FILE=/path/to/pat \
@@ -70,7 +70,7 @@ This requires network access and a real PAT.
 ### Run demo
 
 ```sh
-cd /home/node/work/personal/ghgate
+cd ghgate
 GHGATE_PAT=<real token> \
   ./scripts/demo.sh
 ```

@@ -25,7 +25,7 @@ go build -o ghgate ./cmd/ghgate
 
 ### Release archive
 
-The README gives an install script that downloads the archive for your OS and CPU from the latest release, checks its SHA-256 and puts `ghgate` in `~/.local/bin` (`INSTALL_DIR` and `VERSION` change that). It is not verified here: when this page was written the repository had no GitHub release and the script was not in the repository. Check the [README](../../README.md#install) first, and build from source if the download fails.
+The README's [Quickstart](../../README.md#quickstart) installs the latest release: a script downloads the archive for your OS and CPU, checks its SHA-256 and puts `ghgate` in `~/.local/bin` (`INSTALL_DIR` and `VERSION` change that).
 
 Check any install with `ghgate version`.
 
