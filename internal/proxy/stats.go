@@ -9,6 +9,9 @@ import (
 type ClientStats struct {
 	Requests      int64            `json:"requests"`
 	Cache         map[string]int64 `json:"cache"`
+	CacheBytes    map[string]int64 `json:"cache_bytes"`
+	BytesSaved    int64            `json:"bytes_saved"`
+	BypassReasons map[string]int64 `json:"bypass_reasons"`
 	UpstreamCalls int64            `json:"upstream_calls"`
 	Refusals      int64            `json:"refusals"`
 }
@@ -20,12 +23,20 @@ type Stats struct {
 
 func newStats() *Stats { return &Stats{m: map[string]*ClientStats{}} }
 
-func (s *Stats) record(name, outcome string, upstream int, refused bool) {
+func savedOutcome(outcome string) bool {
+	switch outcome {
+	case "fresh", "revalidated", "stale", "coalesced":
+		return true
+	}
+	return false
+}
+
+func (s *Stats) record(name, outcome string, upstream int, refused bool, nbytes int64, bypassReason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.m[name]
 	if c == nil {
-		c = &ClientStats{Cache: map[string]int64{}}
+		c = &ClientStats{Cache: map[string]int64{}, CacheBytes: map[string]int64{}, BypassReasons: map[string]int64{}}
 		s.m[name] = c
 	}
 	c.Requests++
@@ -35,6 +46,13 @@ func (s *Stats) record(name, outcome string, upstream int, refused bool) {
 	}
 	if outcome != "" {
 		c.Cache[outcome]++
+		c.CacheBytes[outcome] += nbytes
+		if savedOutcome(outcome) {
+			c.BytesSaved += nbytes
+		}
+		if outcome == "bypass" && bypassReason != "" {
+			c.BypassReasons[bypassReason]++
+		}
 	}
 }
 
@@ -47,6 +65,14 @@ func (s *Stats) snapshot() map[string]ClientStats {
 		c.Cache = map[string]int64{}
 		for o, n := range v.Cache {
 			c.Cache[o] = n
+		}
+		c.CacheBytes = map[string]int64{}
+		for o, n := range v.CacheBytes {
+			c.CacheBytes[o] = n
+		}
+		c.BypassReasons = map[string]int64{}
+		for r, n := range v.BypassReasons {
+			c.BypassReasons[r] = n
 		}
 		out[k] = c
 	}

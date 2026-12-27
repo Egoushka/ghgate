@@ -259,10 +259,10 @@ var permRank = map[string]int{"read": 1, "write": 2, "admin": 3}
 // handleVend answers POST /v1/token: a short-lived installation token for a consumer that cannot use the proxy
 // (a git pull job, a CI step). The request may ask for less than the client's scope, never more.
 func (s *Server) handleVend(w http.ResponseWriter, r *http.Request) {
-	rc := &rec{client: "-", outcome: "bypass"}
+	rc := &rec{client: "-", outcome: "bypass", bypass: "vend"}
 	sw := &statusWriter{ResponseWriter: w}
 	defer func() {
-		s.stats.record(rc.client, rc.outcome, rc.calls, rc.refused)
+		s.stats.record(rc.client, rc.outcome, rc.calls, rc.refused, sw.bytes, rc.bypass)
 		s.log.Info("request", "client", rc.client, "method", r.Method, "host", "ghgate", "path", r.URL.Path, "status", sw.status, "cache", rc.outcome)
 	}()
 	cl, ok := s.authenticate(r)

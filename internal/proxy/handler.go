@@ -28,6 +28,7 @@ const (
 type rec struct {
 	client  string
 	outcome string
+	bypass  string // low-cardinality reason when outcome is "bypass"
 	calls   int
 	upMS    int64
 	refused bool
@@ -37,6 +38,7 @@ type rec struct {
 type statusWriter struct {
 	http.ResponseWriter
 	status int
+	bytes  int64
 }
 
 func (w *statusWriter) WriteHeader(c int) {
@@ -50,7 +52,9 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.status = 200
 	}
-	return w.ResponseWriter.Write(b)
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += int64(n)
+	return n, err
 }
 
 func (w *statusWriter) Flush() { http.NewResponseController(w.ResponseWriter).Flush() }
@@ -60,7 +64,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, host string, t t
 	sw := &statusWriter{ResponseWriter: w}
 	rc := &rec{client: "-"}
 	defer func() {
-		s.stats.record(rc.client, rc.outcome, rc.calls, rc.refused)
+		s.stats.record(rc.client, rc.outcome, rc.calls, rc.refused, sw.bytes, rc.bypass)
 		// Never logged: tokens, Authorization values, query strings, bodies.
 		s.log.Info("request", "client", rc.client, "method", r.Method, "host", host, "path", r.URL.Path,
 			"status", sw.status, "cache", rc.outcome, "upstream_ms", rc.upMS, "total_ms", time.Since(start).Milliseconds())
@@ -78,12 +82,14 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, host string, t t
 	if r.URL.Opaque != "" || !strings.HasPrefix(r.URL.RequestURI(), "/") {
 		s.refuse(sw, rc, http.StatusBadRequest, "ghgate: the request target must be a path")
 		rc.outcome = "bypass"
+		rc.bypass = "bad_request"
 		return
 	}
 	// A GraphQL request is judged by its body, so it carries no query string.
 	if t.api && route.IsGraphQLPath(r.URL.Path) && (r.URL.RawQuery != "" || r.URL.ForceQuery) {
 		s.refuse(sw, rc, http.StatusBadRequest, "ghgate: a GraphQL request takes no query string")
 		rc.outcome = "bypass"
+		rc.bypass = "bad_request"
 		return
 	}
 	if t.api && createsRepo(cl, r) {
@@ -97,6 +103,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, host string, t t
 		if !gqlReq && !s.inScope(cl, true, r) {
 			s.refuse(sw, rc, http.StatusForbidden, "ghgate: this client token is limited to its allowed repositories, and this request names none of them")
 			rc.outcome = "bypass"
+			rc.bypass = "scope"
 			return
 		}
 		s.handleAPI(sw, r, cl, t, rc)
@@ -105,6 +112,7 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request, host string, t t
 	if !s.inScope(cl, false, r) {
 		s.refuse(sw, rc, http.StatusForbidden, "ghgate: this client token is limited to its allowed repositories, and this request names none of them")
 		rc.outcome = "bypass"
+		rc.bypass = "scope"
 		return
 	}
 	s.handleWeb(sw, r, cl, t, rc)
@@ -122,6 +130,7 @@ type apiReq struct {
 	owner, resource   string
 	cl                *client
 	gqlRefs           []string // repositories a GraphQL request names (lowercase owner/repo), for node-id learning
+	gql               bool     // a GraphQL request (POST /graphql)
 	cacheable         bool
 	user              bool // only a user credential can answer it: use write, never the App
 	bodyHash          string
@@ -154,6 +163,7 @@ type result struct {
 	rest     io.ReadCloser // leader only: unread remainder when overflow
 	overflow bool
 	outcome  string
+	reason   string // bypass reason when outcome is "bypass"
 	calls    int
 	ms       int64
 	refusal  bool
@@ -180,6 +190,7 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		if reason != "" {
 			s.refuse(w, rc, http.StatusForbidden, reason)
 			rc.outcome = "bypass"
+			rc.bypass = "scope"
 			return
 		}
 		if cl.scope != nil && cl.scope.limited() {
@@ -189,16 +200,19 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 				if _, ok := s.scopedW.(creds.ScopedSource); !ok {
 					s.refuse(w, rc, http.StatusForbidden, limitedGraphQLMsg)
 					rc.outcome = "bypass"
+					rc.bypass = "scope"
 					return
 				}
 			} else if _, ok := s.read.(creds.ScopedSource); !ok {
 				s.refuse(w, rc, http.StatusForbidden, limitedGraphQLMsg)
 				rc.outcome = "bypass"
+				rc.bypass = "scope"
 				return
 			}
 			if userOnly(r.URL.Path, body) {
 				s.refuse(w, rc, http.StatusForbidden, limitedGraphQLMsg)
 				rc.outcome = "bypass"
+				rc.bypass = "scope"
 				return
 			}
 		}
@@ -206,6 +220,7 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 	if destructiveRepoCall(r, body) {
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: deleting or transferring a repository is never routed, for any client or credential (kiwi exclusion)")
 		rc.outcome = "bypass"
+		rc.bypass = "destructive"
 		return
 	}
 	if o, n, ok := repoOfAPI(r.URL.Path); ok {
@@ -224,6 +239,7 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		// parser calls a query still runs with it.
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: this client token cannot write, and GraphQL runs with the write credential here (no separate read credential)")
 		rc.outcome = "bypass"
+		rc.bypass = "read_only"
 		return
 	}
 	if viaWrite && !cl.canWrite {
@@ -231,6 +247,7 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		// client never gets an answer fetched with it (THREAT-MODEL, cross-identity row).
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: this request names no owner and no default_owner is set, so only the write credential could answer it, which this client token may not use; set default_owner, or use an owner-scoped path such as /repos/{owner}/{repo}/...")
 		rc.outcome = "bypass"
+		rc.bypass = "read_only"
 		return
 	}
 	if kind == route.Write {
@@ -238,7 +255,7 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		return
 	}
 	in := &apiReq{method: r.Method, base: t.base, uri: r.URL.RequestURI(), hdr: apiHeaders(r.Header), body: body,
-		cl: cl, owner: owner, resource: resource, cacheable: r.Method == http.MethodGet, user: user, gqlRefs: gqlRefs}
+		cl: cl, owner: owner, resource: resource, gql: gql, cacheable: r.Method == http.MethodGet, user: user, gqlRefs: gqlRefs}
 	if gql {
 		sum := sha256.Sum256(body)
 		in.bodyHash = hex.EncodeToString(sum[:])
@@ -271,6 +288,7 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 	if res.err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"message": "ghgate: upstream request failed"})
 		rc.outcome = "bypass"
+		rc.bypass = "upstream_error"
 		return
 	}
 	outcome := res.outcome
@@ -330,7 +348,7 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 	}
 	if errors.Is(err, creds.ErrNoInstallation) && kind == hRead {
 		return &result{status: http.StatusNotFound, header: http.Header{"Content-Type": {"application/json"}},
-			body: []byte(`{"message":"Not Found"}`), outcome: "bypass"}
+			body: []byte(`{"message":"Not Found"}`), outcome: "bypass", reason: "no_installation"}
 	}
 	if err != nil {
 		return &result{err: err}
@@ -346,7 +364,7 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 		msg := fmt.Sprintf("ghgate: the %s rate limit has %d calls left (floor %d) and resets at %s (in %ds). Do not sleep or poll for it; batch reads into one GraphQL query.%s",
 			in.resource, st.Remaining, floorN, time.Unix(st.Reset, 0).UTC().Format(time.RFC3339), wait, waitHint)
 		b, _ := jsonBytes(map[string]any{"message": msg, "resource": in.resource, "remaining": st.Remaining, "reset": st.Reset, "retry_after": wait})
-		return &result{status: http.StatusTooManyRequests, refusal: true, outcome: "bypass", body: b,
+		return &result{status: http.StatusTooManyRequests, refusal: true, outcome: "bypass", reason: "read_floor", body: b,
 			header: http.Header{"Content-Type": {"application/json"}, "Retry-After": {strconv.FormatInt(wait, 10)}}}
 	}
 	key := in.key(kind)
@@ -387,6 +405,10 @@ func (s *Server) upstream(ctx context.Context, in *apiReq, kind string, floorN i
 	res := &result{status: resp.StatusCode, header: stripHop(resp.Header), calls: 1, outcome: "bypass"}
 	if in.cacheable {
 		res.outcome = "miss"
+	} else if in.gql {
+		res.reason = "graphql_query"
+	} else {
+		res.reason = "non_get"
 	}
 	defer func() { res.ms = time.Since(t0).Milliseconds() }()
 
@@ -531,6 +553,9 @@ func (s *Server) serve(w http.ResponseWriter, res *result, outcome string, rc *r
 		h.Set("Content-Length", strconv.Itoa(len(res.body)))
 	}
 	rc.outcome = outcome
+	if outcome == "bypass" && res.reason != "" && rc.bypass == "" {
+		rc.bypass = res.reason
+	}
 	w.WriteHeader(res.status)
 	w.Write(res.body)
 	if res.overflow && res.rest != nil {
@@ -547,6 +572,7 @@ func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t tar
 	if !cl.canWrite {
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: this client token cannot write")
 		rc.outcome = "bypass"
+		rc.bypass = "read_only"
 		return
 	}
 	ctx := r.Context()
@@ -571,8 +597,10 @@ func (s *Server) handleWrite(w *statusWriter, r *http.Request, cl *client, t tar
 		w.Header().Set("Retry-After", strconv.FormatInt(wait, 10))
 		s.refuse(w, rc, http.StatusTooManyRequests, fmt.Sprintf("ghgate: the %s rate limit has %d calls left (write floor %d); it resets in %ds.%s", resource, st.Remaining, s.cfg.WriteFloor, wait, waitHint))
 		rc.outcome = "bypass"
+		rc.bypass = "write_floor"
 		return
 	}
+	rc.bypass = "write"
 	var br io.Reader = r.Body
 	if gql {
 		br = bytes.NewReader(body)
@@ -660,8 +688,10 @@ func (s *Server) handleWeb(w *statusWriter, r *http.Request, cl *client, t targe
 	if !cl.canWrite && !gitReadOnly(r) {
 		s.refuse(w, rc, http.StatusForbidden, "ghgate: this client token cannot write")
 		rc.outcome = "bypass"
+		rc.bypass = "read_only"
 		return
 	}
+	rc.bypass = "web"
 	seg := strings.SplitN(strings.TrimPrefix(p, "/"), "/", 2)[0]
 	tok, _, err := s.writeToken(r.Context(), cl, seg, refsOf(false, p))
 	if err != nil {

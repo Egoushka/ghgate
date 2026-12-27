@@ -35,6 +35,7 @@ func createsRepo(cl *client, r *http.Request) bool {
 // cannot create one for a user) and adds it to that client's repositories.
 func (s *Server) handleCreate(w *statusWriter, r *http.Request, cl *client, t target, rc *rec) {
 	rc.outcome = "bypass"
+	rc.bypass = "create"
 	var in createReq
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	dec.DisallowUnknownFields()

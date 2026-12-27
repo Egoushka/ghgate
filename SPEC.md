@@ -86,6 +86,8 @@ When `read` is omitted, it falls back to `write`; every GraphQL POST then needs 
 
 **Stats.** `/stats` returns JSON:
 - per client: requests, cache outcomes, upstream calls, refusals;
+- per client bytes: `cache_bytes` is response body bytes per cache outcome; `bytes_saved` is the sum for outcomes that avoided a full upstream body transfer (`fresh`, `revalidated`, `stale`, `coalesced`);
+- per client bypass reasons: `bypass_reasons` partitions `bypass` outcomes by why the cache was not used (`write`, `web`, `graphql_query`, `non_get`, `read_only`, `scope`, `destructive`, `bad_request`, `write_floor`, `read_floor`, `upstream_error`, `no_installation`, `create`, `vend`);
 - per credential: the last-seen remaining and reset per resource.
 
 **Never logged:** tokens, `Authorization` values or request bodies. Logs are one JSON line per request: client name, method, host, path without the query string, status, cache outcome, upstream ms.
