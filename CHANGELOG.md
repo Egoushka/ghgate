@@ -1,6 +1,13 @@
 # Changelog
 
 
+## v1.2.1 (2026-12-27)
+
+### Fixes
+- **proxy:** Stricter reading of GraphQL requests, and schema questions for limited clients
+
+
+
 ## v1.2.0 (2026-12-27)
 
 ### Features
