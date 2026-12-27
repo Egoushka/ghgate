@@ -1,6 +1,13 @@
 # Changelog
 
 
+## v1.2.0 (2026-12-27)
+
+### Features
+- **proxy:** Report bytes saved and bypass reasons in stats
+
+
+
 ## v1.1.2 (2026-12-26)
 
 ### Fixes
