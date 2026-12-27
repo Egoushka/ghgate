@@ -2,6 +2,7 @@
 name = "ghgate"
 promise = "Run gh, git and github-mcp for your AI agents through one proxy that caches and revalidates GitHub reads and keeps the real tokens away from the agents."
 kind = "tool"
+welcome = "An engineering drawing of a valve. Fifty agents send reads in at the top. Inside, equal questions are asked once and known answers are checked for free, so one call goes on to GitHub. The real token is locked inside the valve; agents hold a pass that only opens what you allow."
 tags = ["Go", "forward proxy", "GitHub", "AI agents"]
 specimen = [
   "$ gh api repos/cli/cli --include",
