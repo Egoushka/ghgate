@@ -269,7 +269,7 @@ func TestAC6_BelowFloorReadsGet429WritesPass(t *testing.T) {
 	if resp.StatusCode != 200 || h.api.count() != before+1 {
 		t.Fatalf("write must pass: %d", resp.StatusCode)
 	}
-	st := h.srv.stats.snapshot()["reader"]
+	st := statsAfter(h, "reader", 2)
 	if st.Refusals != 1 {
 		t.Fatalf("stats %+v", st)
 	}

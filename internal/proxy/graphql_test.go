@@ -195,6 +195,75 @@ func TestBoundGraphQLRequiresAllowedRepositoryAndNarrowsTokens(t *testing.T) {
 	}
 }
 
+func TestSchemaOnlyQueryIsToldFromAQueryForData(t *testing.T) {
+	yes := []string{
+		`query SearchType_enumValues{SearchType: __type(name: "SearchType"){enumValues(includeDeprecated: true){name}}}`,
+		`{ __schema { queryType { name } } }`,
+		`query { a: __type(name: "Issue") { fields { name } } b: __type(name: "PullRequest") { fields { name } } __typename }`,
+	}
+	no := []string{
+		``, `{}`, `query`, `{ __type(name: "Issue") { name }`,
+		`{ viewer { login } }`,
+		`{ __typename viewer { login } }`,
+		`{ __type: viewer { login } }`,
+		`{ x: viewer { login } __typename }`,
+		`{ search(query: "repo:acme/other", type: ISSUE, first: 1) { issueCount } __typename }`,
+		`query { __typename ...F } fragment F on Query { viewer { login } }`,
+		`query { __typename ... on Query { viewer { login } } }`,
+		`query A { __typename } query B { viewer { login } }`,
+		`query A($n: String!) { __type(name: $n) { name } }`,
+		`mutation { __typename }`, `subscription { __typename }`,
+	}
+	for _, q := range yes {
+		if !parseGraphQLRequest([]byte(gqlBody(q, nil))).schemaOnly {
+			t.Errorf("schema question taken for a data query: %s", q)
+		}
+	}
+	for _, q := range no {
+		if parseGraphQLRequest([]byte(gqlBody(q, nil))).schemaOnly {
+			t.Errorf("data query taken for a schema question: %s", q)
+		}
+	}
+}
+
+// GitHub reads a comment to the \n, past a lone \r; what follows the \r must not look like structure here.
+func TestALoneCarriageReturnInACommentIsRefused(t *testing.T) {
+	for _, q := range []string{
+		"{ __typename #\r { \n repository(owner:\"other\",name:\"x\") { name } \n #\r }\n }",
+		"{ __typename #\r { \n search(query:\"x\",type:REPOSITORY,first:1) { repositoryCount } \n #\r }\n }",
+		"{ __typename } #\r",
+	} {
+		if r := parseGraphQLRequest([]byte(gqlBody(q, nil))); r.ok || r.schemaOnly {
+			t.Errorf("read as a sound document (ok %v, schemaOnly %v): %q", r.ok, r.schemaOnly, q)
+		}
+	}
+	if !parseGraphQLRequest([]byte(gqlBody("{ __typename # why\r\n }", nil))).schemaOnly {
+		t.Error("a comment that ends in \\r\\n is an ordinary one")
+	}
+	const tok = "client-lone-cr-0005"
+	h := newHarness(t, func(c *config.Config) {
+		c.Clients = append(c.Clients, config.Client{Name: "lone-cr", TokenSHA256: hashOf(t, tok), Repos: []string{"acme/site"}})
+	})
+	before := h.api.count()
+	resp, out := h.do(h.clientAs(tok), tok, "POST", "https://api.github.com/graphql",
+		gqlBody("{ __typename #\r { \n repository(owner:\"other\",name:\"x\") { name } \n #\r }\n }", nil))
+	if resp.StatusCode != 403 || h.api.count() != before {
+		t.Fatalf("hidden repository question: %d %s", resp.StatusCode, out)
+	}
+}
+
+func TestBoundClientMayAskForTheSchemaWithANarrowedToken(t *testing.T) {
+	h, ml := gqlScopedHarness(t)
+	resp, out := h.do(h.client(), clientScoped, "POST", "https://api.github.com/graphql",
+		gqlBody(`query SearchType_enumValues{SearchType: __type(name: "SearchType"){enumValues(includeDeprecated: true){name}}}`, nil))
+	if resp.StatusCode != 200 {
+		t.Fatalf("schema question: %d %s", resp.StatusCode, out)
+	}
+	if mints := ml.all(); len(mints) != 1 || !strings.Contains(mints[0], `"repositories":["site"]`) {
+		t.Fatalf("the token should be narrowed to the client's repository: %v", mints)
+	}
+}
+
 func TestBoundGraphQLRefusesPATAndMalformedBodies(t *testing.T) {
 	const tok = "client-pat-scoped-0004"
 	h := newHarness(t, func(c *config.Config) {

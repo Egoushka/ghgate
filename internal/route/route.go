@@ -15,8 +15,12 @@ const (
 	Write
 )
 
+// IsGraphQLPath reports whether path is the GraphQL endpoint in any spelling:
+// GitHub answers some paths below /graphql, extra slashes included, as GraphQL,
+// so all of them are read and checked as GraphQL.
 func IsGraphQLPath(path string) bool {
-	return strings.TrimSuffix(path, "/") == "/graphql"
+	first, _, _ := strings.Cut(strings.TrimLeft(path, "/"), "/")
+	return strings.EqualFold(first, "graphql")
 }
 
 // Classify decides which credential a request needs. body is only used for
@@ -88,7 +92,11 @@ func DocumentHasMutation(doc string) bool {
 		c := doc[i]
 		switch {
 		case c == '#':
-			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
+			// GitHub ends a comment at \n only, so a lone \r would hide from this reader what GitHub runs: refuse it.
+			for i < len(doc) && doc[i] != '\n' {
+				if doc[i] == '\r' && (i+1 == len(doc) || doc[i+1] != '\n') {
+					return true
+				}
 				i++
 			}
 		case c == '"':

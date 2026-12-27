@@ -22,6 +22,9 @@ func TestDocumentHasMutation(t *testing.T) {
 		{"unbalanced", `query { a`, true},
 		{"junk", `}}}`, true},
 		{"unterminated-string", `query { a(b: "x) }`, true},
+		{"lone-cr-hides-operation", "query A { __typename } #\r query B { \n mutation M { a } \n #\r }", true},
+		{"lone-cr-ends-document", "query { a } #\r", true},
+		{"crlf-comment", "# mutation x\r\nquery { a }\r\n", false},
 		{"extend", `extend type A { b: Int }`, true},
 	}
 	for _, c := range cases {
@@ -74,5 +77,18 @@ func TestGraphQLBodyEvasions(t *testing.T) {
 	ok := `{"query":"` + q + `","variables":{"a":1},"operationName":null}`
 	if GraphQLHasMutation([]byte(ok)) {
 		t.Error("a plain query body is a read")
+	}
+}
+
+func TestIsGraphQLPathKnowsEverySpelling(t *testing.T) {
+	for _, p := range []string{"/graphql", "/graphql/", "/graphql//", "/graphql//x", "//graphql", "/GraphQL"} {
+		if !IsGraphQLPath(p) {
+			t.Errorf("%s is not taken for GraphQL", p)
+		}
+	}
+	for _, p := range []string{"/", "", "/graphqlx", "/repos/o/graphql", "/repos/graphql/r"} {
+		if IsGraphQLPath(p) {
+			t.Errorf("%s is taken for GraphQL", p)
+		}
 	}
 }

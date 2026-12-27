@@ -57,7 +57,11 @@ func lexGraphQL(doc string) ([]gqlTok, bool) {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',':
 			i++
 		case c == '#':
-			for i < len(doc) && doc[i] != '\n' && doc[i] != '\r' {
+			// GitHub ends a comment at \n only, so a lone \r would hide from this reader what GitHub runs: refuse it.
+			for i < len(doc) && doc[i] != '\n' {
+				if doc[i] == '\r' && (i+1 == len(doc) || doc[i+1] != '\n') {
+					return nil, false
+				}
 				i++
 			}
 		case strings.HasPrefix(doc[i:], `"""`):
@@ -124,6 +128,7 @@ func isNameChar(c byte) bool {
 type gqlRequest struct {
 	ok         bool
 	unresolved bool // a repository(...) field whose owner/name could not be resolved to strings
+	schemaOnly bool // one query that asks about GitHub's schema and nothing else
 	refs       map[string]bool
 	ids        []string
 }
@@ -151,6 +156,7 @@ func parseGraphQLRequest(body []byte) gqlRequest {
 		return out
 	}
 	out.ok = true
+	out.schemaOnly = isSchemaOnly(toks)
 	for _, t := range toks {
 		if t.kind == 's' {
 			out.ids = append(out.ids, t.val)
@@ -177,6 +183,51 @@ func parseGraphQLRequest(body []byte) gqlRequest {
 		i = end
 	}
 	return out
+}
+
+// isSchemaOnly reports whether the document is one query whose top-level fields are all __type, __schema or __typename.
+// Its answer is GitHub's public schema and never a repository's data. gh asks such a question before `gh issue list --search`.
+// Variables, directives, fragments and a second operation make it false, so nothing is resolved elsewhere.
+func isSchemaOnly(toks []gqlTok) bool {
+	is := func(i int, val string) bool { return i < len(toks) && toks[i].kind == 'p' && toks[i].val == val }
+	i := 0
+	if len(toks) > 0 && toks[0].kind == 'n' {
+		if toks[0].val != "query" {
+			return false
+		}
+		i++
+		if i < len(toks) && toks[i].kind == 'n' {
+			i++
+		}
+	}
+	if !is(i, "{") || matchDelim(toks, i, '{', '}') != len(toks)-1 {
+		return false
+	}
+	for _, t := range toks {
+		if t.kind == 'p' && (t.val == "." || t.val == "$" || t.val == "@") {
+			return false
+		}
+	}
+	fields := 0
+	for i++; i < len(toks)-1; fields++ {
+		if toks[i].kind == 'n' && is(i+1, ":") {
+			i += 2 // an alias
+		}
+		if toks[i].kind != 'n' || toks[i].val != "__type" && toks[i].val != "__schema" && toks[i].val != "__typename" {
+			return false
+		}
+		i++
+		for _, d := range []string{"()", "{}"} {
+			if is(i, d[:1]) {
+				end := matchDelim(toks, i, d[0], d[1])
+				if end < 0 {
+					return false
+				}
+				i = end + 1
+			}
+		}
+	}
+	return fields > 0
 }
 
 // matchDelim returns the index of the matching close token for an open token at start.
@@ -282,6 +333,14 @@ func (s *Server) scopeGraphQL(cl *client, body []byte) (owner string, refs []str
 			return "", nil, limitedGraphQLMsg
 		}
 		return "", nil, ""
+	}
+	if bound && req.schemaOnly {
+		// It names no repository because it reads none; it still runs with a token narrowed to this client's own.
+		if l := cl.scope.list(); len(l) > 0 {
+			o, _, _ := strings.Cut(l[0], "/")
+			return o, nil, ""
+		}
+		return "", nil, limitedGraphQLMsg
 	}
 	refsSet := map[string]bool{}
 	for r := range req.refs {

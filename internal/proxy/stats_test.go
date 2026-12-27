@@ -10,6 +10,19 @@ import (
 	"github.com/Egoushka/ghgate/internal/config"
 )
 
+// statsAfter waits until n requests of the client are counted: the handler counts
+// one after its reply is sent, so a test that asks at once can be too early.
+func statsAfter(h *harness, client string, n int64) ClientStats {
+	end := time.Now().Add(5 * time.Second)
+	for {
+		st := h.srv.stats.snapshot()[client]
+		if int64(st.Requests) >= n || time.Now().After(end) {
+			return st
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestStatsBytesAndSavedRevalidated(t *testing.T) {
 	h := newHarness(t, nil)
 	h.api.fn = etagHandler("first-body")
@@ -20,7 +33,7 @@ func TestStatsBytesAndSavedRevalidated(t *testing.T) {
 			t.Fatalf("request %d: %d %q", i, r.StatusCode, b)
 		}
 	}
-	st := h.srv.stats.snapshot()["reader"]
+	st := statsAfter(h, "reader", 2)
 	if st.Requests != 2 || st.Cache["miss"] != 1 || st.Cache["revalidated"] != 1 {
 		t.Fatalf("counts: %+v", st)
 	}
@@ -39,7 +52,7 @@ func TestStatsBytesAndSavedFresh(t *testing.T) {
 			t.Fatalf("request %d: %d %q", i, r.StatusCode, b)
 		}
 	}
-	st := h.srv.stats.snapshot()["reader"]
+	st := statsAfter(h, "reader", 2)
 	if st.Cache["miss"] != 1 || st.Cache["fresh"] != 1 || st.UpstreamCalls != 1 {
 		t.Fatalf("counts: %+v", st)
 	}
@@ -65,7 +78,7 @@ func TestStatsBytesAndSavedStale(t *testing.T) {
 	if r, b := h.do(c, clientRead, "GET", target, ""); r.StatusCode != 200 || b != "cached-body" {
 		t.Fatalf("stale: %d %q", r.StatusCode, b)
 	}
-	st := h.srv.stats.snapshot()["reader"]
+	st := statsAfter(h, "reader", 2)
 	if st.Cache["miss"] != 1 || st.Cache["stale"] != 1 || st.UpstreamCalls != 2 {
 		t.Fatalf("counts: %+v", st)
 	}
@@ -117,7 +130,7 @@ func TestStatsBytesAndSavedCoalesced(t *testing.T) {
 	time.Sleep(200 * time.Millisecond) // let the second request join the first flight
 	close(release)
 	wg.Wait()
-	st := h.srv.stats.snapshot()["reader"]
+	st := statsAfter(h, "reader", 2)
 	if st.Cache["miss"] != 1 || st.Cache["coalesced"] != 1 || st.UpstreamCalls != 1 {
 		t.Fatalf("counts: %+v", st)
 	}
@@ -135,7 +148,7 @@ func TestStatsBypassReasons(t *testing.T) {
 		if r.StatusCode != 200 || b != "ok" || r.Header.Get("X-Ghgate-Cache") != "bypass" {
 			t.Fatalf("response: %d %q %q", r.StatusCode, b, r.Header.Get("X-Ghgate-Cache"))
 		}
-		st := h.srv.stats.snapshot()["writer"]
+		st := statsAfter(h, "writer", 1)
 		if st.Cache["bypass"] != 1 || st.CacheBytes["bypass"] != 2 || st.BypassReasons["write"] != 1 || st.BytesSaved != 0 {
 			t.Fatalf("stats: %+v", st)
 		}
@@ -149,7 +162,7 @@ func TestStatsBypassReasons(t *testing.T) {
 		if r.StatusCode != 200 || r.Header.Get("X-Ghgate-Cache") != "bypass" {
 			t.Fatalf("response: %d %q", r.StatusCode, r.Header.Get("X-Ghgate-Cache"))
 		}
-		st := h.srv.stats.snapshot()["writer"]
+		st := statsAfter(h, "writer", 1)
 		if st.Cache["bypass"] != 1 || st.CacheBytes["bypass"] != int64(len(b)) || st.BypassReasons["graphql_query"] != 1 {
 			t.Fatalf("stats: %+v", st)
 		}
@@ -163,7 +176,7 @@ func TestStatsBypassReasons(t *testing.T) {
 		if r.StatusCode != 200 || b != "refs" || r.Header.Get("X-Ghgate-Cache") != "bypass" {
 			t.Fatalf("response: %d %q %q", r.StatusCode, b, r.Header.Get("X-Ghgate-Cache"))
 		}
-		st := h.srv.stats.snapshot()["writer"]
+		st := statsAfter(h, "writer", 1)
 		if st.Cache["bypass"] != 1 || st.CacheBytes["bypass"] != 4 || st.BypassReasons["web"] != 1 {
 			t.Fatalf("stats: %+v", st)
 		}
@@ -176,7 +189,7 @@ func TestStatsBypassReasons(t *testing.T) {
 		if r.StatusCode != http.StatusForbidden {
 			t.Fatalf("response: %d %q", r.StatusCode, r.Header.Get("X-Ghgate-Cache"))
 		}
-		st := h.srv.stats.snapshot()["reader"]
+		st := statsAfter(h, "reader", 1)
 		if st.Cache["bypass"] != 1 || st.CacheBytes["bypass"] != int64(len(b)) || st.BypassReasons["read_only"] != 1 || st.Refusals != 1 || st.UpstreamCalls != 0 {
 			t.Fatalf("stats: %+v", st)
 		}

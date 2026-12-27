@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -838,19 +839,41 @@ func repoPrefix(uri string) string {
 	return ""
 }
 
+// namesRepoRemoval looks for the two mutations in every string of a GraphQL body as JSON decodes it, so that an escaped letter
+// (\u0064eleteRepository) or a second "query" key hides nothing. A body that does not decode is searched as it is, and one that also holds an escaped letter counts as one.
+func namesRepoRemoval(body []byte) bool {
+	names := func(v string) bool {
+		v = strings.ToLower(v)
+		return strings.Contains(v, "deleterepository") || strings.Contains(v, "transferrepository")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			return false
+		}
+		if err != nil {
+			return names(string(body)) || bytes.Contains(body, []byte(`\u`))
+		}
+		if v, ok := tok.(string); ok && names(v) {
+			return true
+		}
+	}
+}
+
 // destructiveRepoCall reports a repository delete or transfer: DELETE /repos/{o}/{r}, POST /repos/{o}/{r}/transfer
 // and the GraphQL deleteRepository / transferRepository mutations. It is
 // refused for every client and credential: the App permission `administration` bundles these with runner and
 // settings access, so GitHub cannot exclude them (docs/decisions/2026-12-07-kiwi-one-github-app.md in homelab).
 func destructiveRepoCall(r *http.Request, gqlBody []byte) bool {
-	if len(gqlBody) > 0 {
-		b := strings.ToLower(string(gqlBody))
-		if strings.Contains(b, "deleterepository") || strings.Contains(b, "transferrepository") {
-			return true
-		}
+	if len(gqlBody) > 0 && namesRepoRemoval(gqlBody) {
+		return true
 	}
 	method := strings.ToUpper(r.Method) // override headers are stripped before upstream, so they cannot change it
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if strings.EqualFold(parts[0], "repositories") && len(parts) > 1 { // the same calls by numeric id
+		parts = append([]string{"repos", ""}, parts[1:]...)
+	}
 	if len(parts) < 3 || !strings.EqualFold(parts[0], "repos") {
 		return false
 	}

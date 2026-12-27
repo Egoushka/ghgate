@@ -142,6 +142,9 @@ way a consumer gets GitHub access.
     of this ghgate process. Every repository it names must be allowed and all must have one owner, which supplies
     the installation. A mutation whose ids were never learned is refused. The body is scanned as GraphQL tokens,
     not by substring, so comments and strings cannot spoof a repository.
+  - One request needs no repository: a single query whose only top-level fields are `__type`, `__schema` or
+    `__typename`, with no variables, directives or fragments. It reads GitHub's public schema (gh asks one before
+    `gh issue list --search`) and runs with the same narrowed read token.
   - Its writes (API writes, git over HTTPS, the read retry with the write credential) use an installation token
     narrowed at mint time to the client's repository names and `perms`, so GitHub enforces the ceiling too.
     Its GraphQL reads use an installation token narrowed to the allowed repository names and its GraphQL
