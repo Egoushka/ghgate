@@ -219,7 +219,7 @@ func (s *Server) handleAPI(w *statusWriter, r *http.Request, cl *client, t targe
 		}
 	}
 	if destructiveRepoCall(r, body) {
-		s.refuse(w, rc, http.StatusForbidden, "ghgate: deleting or transferring a repository is never routed, for any client or credential (kiwi exclusion)")
+		s.refuse(w, rc, http.StatusForbidden, "ghgate: deleting or transferring a repository is never routed for any client or credential. This is a fixed rule of ghgate.")
 		rc.outcome = "bypass"
 		rc.bypass = "destructive"
 		return
