@@ -72,7 +72,7 @@ HTTP/1.1 403 Forbidden
 {"message":"ghgate: this client token cannot write"}
 == an agent that may write tries to delete the repository
 HTTP/1.1 403 Forbidden
-{"message":"ghgate: deleting or transferring a repository is never routed, for any client or credential (...)"}
+{"message":"ghgate: deleting or transferring a repository is never routed for any client or credential. This is a fixed rule of ghgate."}
 == GitHub goes away
 HTTP/1.1 200 OK
 X-Ghgate-Cache: stale

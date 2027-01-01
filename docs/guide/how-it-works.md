@@ -11,7 +11,7 @@ A client opens a `CONNECT` tunnel to ghgate for `api.github.com` or `github.com`
 
 - **Reads** are `GET` requests and GraphQL documents without a `mutation`. They use the read credential and are cached.
 - **Everything else** is a write. It uses the write credential and needs a client with `can_write`. A write drops the cached entries of the repository it touched.
-- Deleting or transferring a repository is never routed, for any client or credential. ghgate answers `403` ("kiwi exclusion" in the message).
+- For a repository deletion or transfer, ghgate answers `403` with the message “ghgate: deleting or transferring a repository is never routed for any client or credential. This is a fixed rule of ghgate.”
 
 ## Credentials
 
